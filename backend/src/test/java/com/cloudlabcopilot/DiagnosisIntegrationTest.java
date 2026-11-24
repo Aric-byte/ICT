@@ -1,8 +1,11 @@
 package com.cloudlabcopilot;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,12 +15,21 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @DisplayName("诊断问答集成测试（真实 PostgreSQL 16）")
 class DiagnosisIntegrationTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Autowired
     private MockMvc mockMvc;
@@ -58,11 +70,15 @@ class DiagnosisIntegrationTest {
     }
 
     @Test
-    @DisplayName("能力声明返回流式协议版本")
+    @DisplayName("能力声明返回与契约常量一致的流式协议版本与事件集合")
     void capabilitiesAvailable() throws Exception {
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
-                        "/api/v1/diagnosis/capabilities"))
+        MvcResult result = mockMvc.perform(get("/api/v1/diagnosis/capabilities"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.streamVersion").value("1.0"));
+                .andExpect(jsonPath("$.data.streamVersion").value(DiagnosisStreamContract.VERSION))
+                .andReturn();
+
+        JsonNode root = MAPPER.readTree(result.getResponse().getContentAsString());
+        List<String> events = MAPPER.convertValue(root.at("/data/events"), new TypeReference<List<String>>() {});
+        org.assertj.core.api.Assertions.assertThat(events).isEqualTo(DiagnosisStreamContract.EVENTS);
     }
 }

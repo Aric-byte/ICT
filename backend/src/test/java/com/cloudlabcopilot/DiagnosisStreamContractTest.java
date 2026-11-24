@@ -1,9 +1,14 @@
 package com.cloudlabcopilot;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,42 +20,123 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
+
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @DisplayName("诊断 SSE 流式契约测试")
 class DiagnosisStreamContractTest {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     @Autowired
     private MockMvc mockMvc;
 
     @Test
-    @DisplayName("事件序列含 stream_version/context/restate/final 且 streamVersion=1.0")
+    @DisplayName("事件序列完整、seq 严格递增且版本与能力声明同源")
     void streamEventSequence() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/diagnosis/questions/stream")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"relation does not exist\",\"techStack\":\"OPENGAUSS\"}"))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
-                .andReturn();
-        String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("event:stream_version");
-        assertThat(body).contains("event:context");
-        assertThat(body).contains("event:final");
-        assertThat(body).contains("\"streamVersion\":\"1.0\"");
-        assertThat(body).contains("\"seq\":");
+        String body = stream("relation does not exist", "OPENGAUSS");
+        List<Map<String, Object>> frames = parseFrames(body);
+        List<String> names =
+                frames.stream().map(frame -> String.valueOf(frame.get("event"))).toList();
+
+        assertThat(names).hasSizeGreaterThanOrEqualTo(9);
+        assertThat(names.get(0)).isEqualTo(DiagnosisStreamContract.EVENT_STREAM_VERSION);
+        assertThat(names.get(1)).isEqualTo(DiagnosisStreamContract.EVENT_CONTEXT);
+        assertThat(names.get(2)).isEqualTo(DiagnosisStreamContract.EVENT_RESTATE);
+        assertThat(names)
+                .contains(
+                        DiagnosisStreamContract.EVENT_CAUSES,
+                        DiagnosisStreamContract.EVENT_CITATIONS,
+                        DiagnosisStreamContract.EVENT_NEXT_STEP,
+                        DiagnosisStreamContract.EVENT_DEGRADED);
+        assertThat(names).doesNotContain(DiagnosisStreamContract.EVENT_ERROR);
+        assertThat(names.get(names.size() - 1)).isEqualTo(DiagnosisStreamContract.EVENT_FINAL);
+        assertThat(names.stream()
+                        .filter(DiagnosisStreamContract.EVENT_CHUNK::equals)
+                        .count())
+                .isGreaterThanOrEqualTo(1L);
+
+        int expectedSeq = DiagnosisStreamContract.FIRST_SEQ;
+        for (Map<String, Object> frame : frames) {
+            assertThat(frame.get("seq")).isEqualTo(expectedSeq);
+            assertThat(frame.get("streamVersion")).isEqualTo(DiagnosisStreamContract.VERSION);
+            expectedSeq++;
+        }
     }
 
     @Test
     @DisplayName("next_step 整块事件含 safetyChecked=true")
     void nextStepSafetyChecked() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/diagnosis/questions/stream")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"connection refused\",\"techStack\":\"OPENGAUSS\"}"))
+        String body = stream("connection refused", "OPENGAUSS");
+        List<Map<String, Object>> frames = parseFrames(body);
+
+        Map<String, Object> nextStep = frames.stream()
+                .filter(frame -> DiagnosisStreamContract.EVENT_NEXT_STEP.equals(frame.get("event")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("缺少 next_step 事件"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) nextStep.get("data");
+        assertThat(data.get("safetyChecked")).isEqualTo(Boolean.TRUE);
+        assertThat(data.get("nextStep")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("capabilities 声明的版本与事件集合与流式首帧完全一致")
+    void capabilitiesMatchStreamContract() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/v1/diagnosis/capabilities"))
                 .andExpect(status().isOk())
                 .andReturn();
-        String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("event:next_step");
-        assertThat(body).contains("\"safetyChecked\":true");
+        JsonNode root = MAPPER.readTree(result.getResponse().getContentAsString());
+        String capabilityVersion = root.at("/data/streamVersion").asText();
+        List<String> capabilityEvents =
+                MAPPER.convertValue(root.at("/data/events"), new TypeReference<List<String>>() {});
+
+        assertThat(capabilityVersion).isEqualTo(DiagnosisStreamContract.VERSION);
+        assertThat(capabilityEvents).isEqualTo(DiagnosisStreamContract.EVENTS);
+
+        Map<String, Object> firstFrame =
+                parseFrames(stream("relation does not exist", "OPENGAUSS")).get(0);
+        assertThat(firstFrame.get("streamVersion")).isEqualTo(capabilityVersion);
+        assertThat(firstFrame.get("event")).isEqualTo(DiagnosisStreamContract.EVENT_STREAM_VERSION);
+    }
+
+    private String stream(String question, String techStack) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/diagnosis/questions/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"" + question + "\",\"techStack\":\"" + techStack + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andReturn();
+        return result.getResponse().getContentAsString();
+    }
+
+    private List<Map<String, Object>> parseFrames(String body) throws Exception {
+        List<Map<String, Object>> frames = new ArrayList<>();
+        String normalized = body.replace("\r\n", "\n");
+        for (String block : normalized.split("\n\n")) {
+            String event = null;
+            StringBuilder data = new StringBuilder();
+            for (String line : block.split("\n")) {
+                if (line.startsWith("event:")) {
+                    event = line.substring("event:".length()).trim();
+                } else if (line.startsWith("data:")) {
+                    data.append(line.substring("data:".length()).trim());
+                }
+            }
+            if (event == null || data.length() == 0) {
+                continue;
+            }
+            Map<String, Object> frame = MAPPER.readValue(data.toString(), new TypeReference<Map<String, Object>>() {});
+            frame.put("event", event);
+            frames.add(frame);
+        }
+        return frames;
     }
 }

@@ -2,7 +2,6 @@ package com.cloudlabcopilot.diagnosis.api;
 
 import java.io.IOException;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,13 +17,13 @@ import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
 import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
+import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
 
 @RestController
 @RequestMapping("/api/v1/diagnosis")
 public class DiagnosisController {
 
-    private static final String STREAM_VERSION = "2.0";
     private static final int CHUNK_MAX = 150;
 
     private final DiagnosisService service;
@@ -52,38 +51,54 @@ public class DiagnosisController {
         int[] seq = {0};
         try {
             AnswerView answer = service.ask(req);
-            send(emitter, seq, "stream_version", Map.of("streamVersion", STREAM_VERSION));
             send(
                     emitter,
                     seq,
-                    "context",
+                    DiagnosisStreamContract.EVENT_STREAM_VERSION,
+                    Map.of("streamVersion", DiagnosisStreamContract.VERSION));
+            send(
+                    emitter,
+                    seq,
+                    DiagnosisStreamContract.EVENT_CONTEXT,
                     Map.of(
                             "techStack", nvl(answer.techStack()),
                             "contextCompleteness", nvl(answer.contextCompleteness())));
-            send(emitter, seq, "restate", Map.of("restate", nvl(answer.restate())));
+            send(emitter, seq, DiagnosisStreamContract.EVENT_RESTATE, Map.of("restate", nvl(answer.restate())));
 
             String explanation = nvl(answer.explanation());
             for (int i = 0; i < explanation.length(); i += CHUNK_MAX) {
                 String delta = explanation.substring(i, Math.min(i + CHUNK_MAX, explanation.length()));
-                send(emitter, seq, "chunk", Map.of("section", "EXPLANATION", "delta", delta));
+                send(
+                        emitter,
+                        seq,
+                        DiagnosisStreamContract.EVENT_CHUNK,
+                        Map.of("section", "EXPLANATION", "delta", delta));
             }
 
-            send(emitter, seq, "causes", Map.of("causes", answer.causes()));
-            send(emitter, seq, "citations", Map.of("citations", answer.citations()));
-            send(emitter, seq, "next_step", Map.of("nextStep", answer.nextStep(), "safetyChecked", true));
+            send(emitter, seq, DiagnosisStreamContract.EVENT_CAUSES, Map.of("causes", answer.causes()));
+            send(emitter, seq, DiagnosisStreamContract.EVENT_CITATIONS, Map.of("citations", answer.citations()));
+            send(
+                    emitter,
+                    seq,
+                    DiagnosisStreamContract.EVENT_NEXT_STEP,
+                    Map.of("nextStep", answer.nextStep(), "safetyChecked", true));
 
             if (!"NORMAL".equals(answer.generationStatus())) {
-                send(emitter, seq, "degraded", Map.of("generationStatus", answer.generationStatus()));
+                send(
+                        emitter,
+                        seq,
+                        DiagnosisStreamContract.EVENT_DEGRADED,
+                        Map.of("generationStatus", answer.generationStatus()));
             }
 
-            send(emitter, seq, "final", answer);
+            send(emitter, seq, DiagnosisStreamContract.EVENT_FINAL, answer);
             emitter.complete();
         } catch (Exception e) {
             try {
                 send(
                         emitter,
                         seq,
-                        "error",
+                        DiagnosisStreamContract.EVENT_ERROR,
                         Map.of("message", e.getMessage() == null ? "stream error" : e.getMessage()));
             } catch (Exception ignored) {
                 // ignore send failure
@@ -115,19 +130,9 @@ public class DiagnosisController {
                 "configured",
                 isConfigured,
                 "streamVersion",
-                STREAM_VERSION,
+                DiagnosisStreamContract.VERSION,
                 "events",
-                List.of(
-                        "stream_version",
-                        "context",
-                        "restate",
-                        "chunk",
-                        "causes",
-                        "citations",
-                        "next_step",
-                        "degraded",
-                        "final",
-                        "error"),
+                DiagnosisStreamContract.EVENTS,
                 "status",
                 isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY",
                 "note",
@@ -138,7 +143,7 @@ public class DiagnosisController {
         seq[0]++;
         Map<String, Object> payload = new HashMap<>();
         payload.put("seq", seq[0]);
-        payload.put("streamVersion", STREAM_VERSION);
+        payload.put("streamVersion", DiagnosisStreamContract.VERSION);
         payload.put("event", name);
         payload.put("data", data);
         emitter.send(SseEmitter.event().name(name).data(payload));
