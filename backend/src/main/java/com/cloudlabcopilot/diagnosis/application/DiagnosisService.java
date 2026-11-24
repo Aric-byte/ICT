@@ -12,8 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
 import com.cloudlabcopilot.common.response.ErrorCode;
@@ -25,10 +23,10 @@ import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.NextStepView;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorInfo;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorParser;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
-import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
-import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
-import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardCauseMapper;
-import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardCauseView;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
 import com.cloudlabcopilot.safety.application.SafetyChecker;
 import com.cloudlabcopilot.safety.domain.model.SafetyCheckResult;
 
@@ -37,21 +35,20 @@ public class DiagnosisService {
 
     private static final Logger log = LoggerFactory.getLogger(DiagnosisService.class);
 
-    private final KnowledgeCardMapper cardMapper;
-    private final KnowledgeCardCauseMapper causeMapper;
+    private static final int SEARCH_LIMIT = 6;
+
+    private final KnowledgeCardQueryPort knowledgeCardQueryPort;
     private final SafetyChecker safetyChecker;
     private final JavaErrorParser javaErrorParser;
     private final Optional<ChatProviderPort> chatProvider;
 
     @Autowired
     public DiagnosisService(
-            KnowledgeCardMapper cardMapper,
-            KnowledgeCardCauseMapper causeMapper,
+            KnowledgeCardQueryPort knowledgeCardQueryPort,
             SafetyChecker safetyChecker,
             JavaErrorParser javaErrorParser,
             Optional<ChatProviderPort> chatProvider) {
-        this.cardMapper = cardMapper;
-        this.causeMapper = causeMapper;
+        this.knowledgeCardQueryPort = knowledgeCardQueryPort;
         this.safetyChecker = safetyChecker;
         this.javaErrorParser = javaErrorParser;
         this.chatProvider = chatProvider;
@@ -82,11 +79,11 @@ public class DiagnosisService {
         String techStack = resolveTechStack(req.techStack(), javaInfo);
         String primaryKeyword =
                 !javaInfo.keywords().isEmpty() ? javaInfo.keywords().get(0) : "Java";
-        String likeQuery = "%" + primaryKeyword + "%";
 
-        List<KnowledgeCardEntity> cards = cardMapper.search(techStack, primaryKeyword, likeQuery);
+        List<KnowledgeCardSearchHit> cards =
+                knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(techStack, primaryKeyword, SEARCH_LIMIT));
         if (cards.isEmpty() && !"Java".equalsIgnoreCase(primaryKeyword)) {
-            cards = cardMapper.search(null, primaryKeyword, likeQuery);
+            cards = knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(null, primaryKeyword, SEARCH_LIMIT));
         }
 
         // 4. 尝试通过华为云 MaaS / 大模型进行深度推理
@@ -151,7 +148,7 @@ public class DiagnosisService {
             String questionId,
             AskRequest req,
             JavaErrorInfo javaInfo,
-            List<KnowledgeCardEntity> cards,
+            List<KnowledgeCardSearchHit> cards,
             String techStack) {
 
         ChatProviderPort provider = chatProvider.orElseThrow();
@@ -169,9 +166,9 @@ public class DiagnosisService {
             for (int i = 0; i < Math.min(2, cards.size()); i++) {
                 sysPrompt
                         .append("- ")
-                        .append(cards.get(i).getTitle())
+                        .append(cards.get(i).title())
                         .append(": ")
-                        .append(cards.get(i).getSymptom())
+                        .append(cards.get(i).symptom())
                         .append("\n");
             }
         }
@@ -244,7 +241,7 @@ public class DiagnosisService {
             String questionId,
             AskRequest req,
             JavaErrorInfo javaInfo,
-            List<KnowledgeCardEntity> cards,
+            List<KnowledgeCardSearchHit> cards,
             String techStack) {
 
         List<CitationView> citations = buildCitations(cards);
@@ -269,19 +266,16 @@ public class DiagnosisService {
             confidence = "HIGH";
             confidenceReason = "成功提取 Java 错误堆栈与源码定位（本地专家感知引擎）";
         } else if (!cards.isEmpty()) {
-            KnowledgeCardEntity card = cards.get(0);
-            List<KnowledgeCardCauseEntity> dbCauses =
-                    causeMapper.selectList(new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
-                            .eq(KnowledgeCardCauseEntity::getCardId, card.getId())
-                            .orderByAsc(KnowledgeCardCauseEntity::getSortNo));
+            KnowledgeCardSearchHit card = cards.get(0);
+            List<KnowledgeCardCauseView> dbCauses = card.causes();
 
-            explanation = card.getSymptom();
+            explanation = card.symptom();
             if (!dbCauses.isEmpty()) {
-                dbCauses.forEach(c -> causes.add(new CauseView(c.getCauseText(), c.getConfidence(), citations)));
+                dbCauses.forEach(c -> causes.add(new CauseView(c.causeText(), c.confidence(), citations)));
             } else {
                 causes.add(new CauseView("可能与配置或参数有关", "MEDIUM", citations));
             }
-            safeNextStep = card.getSafeNextStep();
+            safeNextStep = card.safeNextStep();
             confidence = "MEDIUM";
             confidenceReason = "匹配到预置技术知识卡片";
         } else {
@@ -313,17 +307,14 @@ public class DiagnosisService {
                 javaInfo.detected() ? "COMPLETE" : "PARTIAL");
     }
 
-    private List<CitationView> buildCitations(List<KnowledgeCardEntity> cards) {
+    private List<CitationView> buildCitations(List<KnowledgeCardSearchHit> cards) {
         if (cards == null || cards.isEmpty()) {
             return new ArrayList<>();
         }
         return cards.stream()
                 .limit(3)
                 .map(card -> new CitationView(
-                        "KNOWLEDGE_CARD",
-                        String.valueOf(card.getId()),
-                        card.getTitle(),
-                        truncate(card.getSymptom(), 150)))
+                        "KNOWLEDGE_CARD", String.valueOf(card.id()), card.title(), truncate(card.symptom(), 150)))
                 .toList();
     }
 

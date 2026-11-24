@@ -4,14 +4,11 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import java.util.List;
-import java.util.Set;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.tngtech.archunit.base.DescribedPredicate;
-import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -21,22 +18,11 @@ import com.tngtech.archunit.lang.ArchRule;
  * 分层架构守门测试。
  *
  * <p>约束来源：AGENTS.md 第一章第 7 条"分层与依赖铁律"。
- *
- * <p>已知分层豁免：diagnosis/application 与 retrieval/application 目前直接引用了
- * knowledge/infrastructure 的 Entity/Mapper，属于历史遗留违规，待 CL-05 统一改为经由
- * knowledge/domain/port 访问后，必须从 {@link #KNOWN_INFRA_EXCEPTIONS} 中移除。
  */
 class ArchitectureTest {
 
     private static final List<String> BUSINESS_MODULES =
             List.of("diagnosis", "knowledge", "lab", "session", "safety", "retrieval");
-
-    /** key = "源模块->目标模块"，value = 豁免的具体类全限定名。 */
-    private static final java.util.Map<String, Set<String>> KNOWN_INFRA_EXCEPTIONS = java.util.Map.of(
-            "diagnosis->knowledge",
-            Set.of("com.cloudlabcopilot.diagnosis.application.DiagnosisService"),
-            "retrieval->knowledge",
-            Set.of("com.cloudlabcopilot.retrieval.application.RetrievalService"));
 
     private static JavaClasses classes;
 
@@ -84,24 +70,16 @@ class ArchitectureTest {
     }
 
     @Test
-    @DisplayName("规则三：跨模块不得直接引用他模块 infrastructure（既有豁免除外）")
+    @DisplayName("规则三：跨模块不得直接引用他模块 infrastructure")
     void modulesShouldNotDependOnOtherModuleInfrastructure() {
         for (String source : BUSINESS_MODULES) {
             for (String target : BUSINESS_MODULES) {
                 if (source.equals(target)) {
                     continue;
                 }
-                Set<String> exceptions = KNOWN_INFRA_EXCEPTIONS.getOrDefault(source + "->" + target, Set.of());
-                DescribedPredicate<JavaClass> notExempt = new DescribedPredicate<>("不在既有分层豁免清单内的 " + source + " 类") {
-                    @Override
-                    public boolean test(JavaClass javaClass) {
-                        return !exceptions.contains(javaClass.getFullName());
-                    }
-                };
                 ArchRule rule = noClasses()
                         .that()
                         .resideInAPackage(".." + source + "..")
-                        .and(notExempt)
                         .should()
                         .dependOnClassesThat()
                         .resideInAPackage(".." + target + ".infrastructure..")

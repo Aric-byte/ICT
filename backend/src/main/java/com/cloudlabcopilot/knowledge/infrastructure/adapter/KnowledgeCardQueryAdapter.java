@@ -2,7 +2,10 @@ package com.cloudlabcopilot.knowledge.infrastructure.adapter;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.stereotype.Component;
@@ -11,17 +14,22 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
 import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
+import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
+import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardCauseMapper;
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
 
 @Component
 public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
 
     private final KnowledgeCardMapper cardMapper;
+    private final KnowledgeCardCauseMapper causeMapper;
     private final KnowledgeCardConverter converter;
 
-    public KnowledgeCardQueryAdapter(KnowledgeCardMapper cardMapper, KnowledgeCardConverter converter) {
+    public KnowledgeCardQueryAdapter(
+            KnowledgeCardMapper cardMapper, KnowledgeCardCauseMapper causeMapper, KnowledgeCardConverter converter) {
         this.cardMapper = cardMapper;
+        this.causeMapper = causeMapper;
         this.converter = converter;
     }
 
@@ -47,6 +55,61 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
                 .eq(KnowledgeCardEntity::getStatus, "PUBLISHED")
                 .eq(KnowledgeCardEntity::getReviewStatus, "APPROVED"));
         return entities.stream().map(this::toSnapshot).toList();
+    }
+
+    @Override
+    public List<KnowledgeCardSearchHit> search(KnowledgeCardSearchQuery query) {
+        if (query == null || query.keyword() == null || query.keyword().isBlank()) {
+            return List.of();
+        }
+        String like = "%" + query.keyword() + "%";
+        List<KnowledgeCardEntity> entities = cardMapper.search(query.techStack(), query.keyword(), like);
+        if (entities == null || entities.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, List<KnowledgeCardCauseView>> causesByCardId = loadCauses(entities);
+
+        int upperBound = query.limit() > 0 ? Math.min(query.limit(), entities.size()) : entities.size();
+        return entities.stream()
+                .limit(upperBound)
+                .map(entity -> new KnowledgeCardSearchHit(
+                        entity.getId(),
+                        entity.getTechStack(),
+                        entity.getTitle(),
+                        entity.getSymptom(),
+                        entity.getSafeNextStep(),
+                        entity.getVerificationMethod(),
+                        List.copyOf(causesByCardId.getOrDefault(entity.getId(), List.of()))))
+                .toList();
+    }
+
+    private Map<Long, List<KnowledgeCardCauseView>> loadCauses(List<KnowledgeCardEntity> entities) {
+        List<Long> cardIds = entities.stream()
+                .map(KnowledgeCardEntity::getId)
+                .filter(id -> id != null)
+                .toList();
+        if (cardIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<KnowledgeCardCauseEntity> causes =
+                causeMapper.selectList(new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
+                        .in(KnowledgeCardCauseEntity::getCardId, cardIds)
+                        .orderByAsc(KnowledgeCardCauseEntity::getSortNo));
+        Map<Long, List<KnowledgeCardCauseView>> grouped = new HashMap<>();
+        if (causes == null) {
+            return grouped;
+        }
+        for (KnowledgeCardCauseEntity cause : causes) {
+            grouped.computeIfAbsent(cause.getCardId(), key -> new ArrayList<>())
+                    .add(new KnowledgeCardCauseView(
+                            cause.getCauseText(),
+                            cause.getConfidence(),
+                            cause.getSortNo() == null ? 1 : cause.getSortNo()));
+        }
+        grouped.values().forEach(group -> group.sort(Comparator.comparingInt(KnowledgeCardCauseView::sortNo)));
+        return grouped;
     }
 
     private KnowledgeCardSnapshot toSnapshot(KnowledgeCardEntity entity) {
