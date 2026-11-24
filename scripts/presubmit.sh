@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# CloudLab Copilot 门禁脚本（Linux / macOS / CI）：与 presubmit.ps1 步骤一一对应
+# 用法：bash scripts/presubmit.sh
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+step() {
+  echo ""
+  echo "=== [PRESUBMIT] $1 ==="
+}
+
+MVN="$(command -v mvn || true)"
+[ -z "$MVN" ] && [ -x "$ROOT/backend/mvnw" ] && MVN="$ROOT/backend/mvnw"
+if [ -z "$MVN" ] && [ -d "$HOME/.m2/wrapper/dists" ]; then
+  MVN="$(find "$HOME/.m2/wrapper/dists" -type f -name mvn 2>/dev/null | head -n 1)"
+fi
+if [ -z "$MVN" ] && [ -n "${MAVEN_HOME:-}" ] && [ -x "$MAVEN_HOME/bin/mvn" ]; then
+  MVN="$MAVEN_HOME/bin/mvn"
+fi
+[ -z "$MVN" ] && { echo "未找到 Maven，请安装 Maven 3.9+，或在 backend 下生成 mvnw"; exit 2; }
+
+step "Secrets Guard"
+if git -C "$ROOT" ls-files --error-unmatch .env >/dev/null 2>&1; then
+  echo "FAILED: .env 已被版本跟踪"; exit 1
+fi
+ASSIGN_HITS="$(git -C "$ROOT" grep -n -I -E '^[[:space:]]*(DB_PASSWORD|MAAS_API_KEY|HW_SK)[[:space:]]*=[[:space:]]*[^[:space:]]{6,}' -- ':!*.example' ':!.codeartsdoer' 2>/dev/null | grep -v -E 'your[_-]|<|placeholder|xxxx' || true)"
+if [ -n "$ASSIGN_HITS" ]; then
+  echo "$ASSIGN_HITS"
+  echo "FAILED: 疑似明文凭据"; exit 1
+fi
+XML_HITS="$(git -C "$ROOT" grep -n -I -E 'name="(DB_PASSWORD|MAAS_API_KEY|HW_SK)"[[:space:]]+value="[^"]{6,}"' -- ':!*.example' ':!.codeartsdoer' 2>/dev/null | grep -v -E 'your[_-]|<|placeholder|xxxx|\$\{' || true)"
+if [ -n "$XML_HITS" ]; then
+  echo "$XML_HITS"
+  echo "FAILED: 运行配置中存在明文凭据"; exit 1
+fi
+echo "PASSED: Secrets Guard"
+
+# 集成测试连接本地 PostgreSQL：从 .env 注入进程级环境变量（绝不打印其值）
+if [ -f "$ROOT/.env" ]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      ''|\#*) continue ;;
+    esac
+    export "${key}=${value}"
+  done < <(grep -v '^[[:space:]]*#' "$ROOT/.env")
+fi
+if [ -z "${TEST_DB_PASSWORD:-}" ] && [ -n "${DB_PASSWORD:-}" ]; then
+  export TEST_DB_PASSWORD="${DB_PASSWORD}"
+fi
+
+step "Spotless Format Check"; ( cd "$ROOT/backend" && "$MVN" -q spotless:check ); echo "PASSED"
+step "Compile";                ( cd "$ROOT/backend" && "$MVN" -q -DskipTests compile ); echo "PASSED"
+step "Backend Tests";          ( cd "$ROOT/backend" && "$MVN" -q test ); echo "PASSED"
+step "Frontend Lint";          ( cd "$ROOT/frontend" && { [ -d node_modules ] || npm ci; } && npm run lint ); echo "PASSED"
+step "Frontend Build";         ( cd "$ROOT/frontend" && npm run build ); echo "PASSED"
+
+echo ""
+echo "ALL PRESUBMIT GATES PASSED."

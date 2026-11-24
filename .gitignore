@@ -19,8 +19,9 @@ frontend/node_modules/
 frontend/.vite/
 frontend/**/*.tsbuildinfo
 
-# ===== IDE =====
+# ===== IDE 与本地运行配置（.run 可能含明文凭据）=====
 .idea/
+.run/
 .vscode/
 *.iml
 *.iws
