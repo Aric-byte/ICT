@@ -80,6 +80,14 @@ Push-Location $backend
 try {
     Invoke-Step "Spotless Format Check" { & $mvn -q spotless:check }
     Invoke-Step "Compile" { & $mvn -q -DskipTests compile }
+    if ([string]::IsNullOrWhiteSpace($env:TEST_DB_PASSWORD)) {
+        Write-Host "`n=== [PRESUBMIT] Backend Tests ===" -ForegroundColor Cyan
+        Write-Host "[ENV] 未检测到 TEST_DB_PASSWORD（或可回退的 DB_PASSWORD），后端集成测试需要真实 PostgreSQL 16。" -ForegroundColor Yellow
+        Write-Host "[ENV] 请在项目根 .env 中配置 DB_PASSWORD，或在当前会话设置 TEST_DB_PASSWORD；默认 TEST_DB_URL 为 jdbc:postgresql://localhost:5432/cloudlab，默认账号 postgres。" -ForegroundColor Yellow
+        Write-Host "[ENV] 配置模板见 .env.example，填写后重新执行本脚本。" -ForegroundColor Yellow
+        Write-Host "FAILED: Backend Tests (exit code 1)" -ForegroundColor Red
+        exit 1
+    }
     Invoke-Step "Backend Tests" { & $mvn -q test }
 }
 finally { Pop-Location }

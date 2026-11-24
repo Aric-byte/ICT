@@ -50,7 +50,15 @@ fi
 
 step "Spotless Format Check"; ( cd "$ROOT/backend" && "$MVN" -q spotless:check ); echo "PASSED"
 step "Compile";                ( cd "$ROOT/backend" && "$MVN" -q -DskipTests compile ); echo "PASSED"
-step "Backend Tests";          ( cd "$ROOT/backend" && "$MVN" -q test ); echo "PASSED"
+step "Backend Tests"
+if [ -z "${TEST_DB_PASSWORD:-}" ]; then
+  echo "[ENV] 未检测到 TEST_DB_PASSWORD（或可回退的 DB_PASSWORD），后端集成测试需要真实 PostgreSQL 16。"
+  echo "[ENV] 请在项目根 .env 中配置 DB_PASSWORD，或在当前会话设置 TEST_DB_PASSWORD；默认 TEST_DB_URL 为 jdbc:postgresql://localhost:5432/cloudlab，默认账号 postgres。"
+  echo "[ENV] 配置模板见 .env.example，填写后重新执行本脚本。"
+  echo "FAILED: Backend Tests (exit code 1)"
+  exit 1
+fi
+( cd "$ROOT/backend" && "$MVN" -q test ); echo "PASSED"
 step "Frontend Lint";          ( cd "$ROOT/frontend" && { [ -d node_modules ] || npm ci; } && npm run lint ); echo "PASSED"
 step "Frontend Build";         ( cd "$ROOT/frontend" && npm run build ); echo "PASSED"
 

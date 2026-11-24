@@ -2,6 +2,7 @@ spring:
   datasource:
     url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/cloudlab?stringtype=unspecified}
     username: ${TEST_DB_USERNAME:postgres}
+    # TEST_DB_PASSWORD 由 scripts/presubmit.* 从项目根 .env 注入；缺失时门禁在 Backend Tests 前置失败并给出中文指引
     password: ${TEST_DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
   flyway:
