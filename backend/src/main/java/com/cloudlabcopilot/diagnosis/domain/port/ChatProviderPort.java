@@ -1,6 +1,7 @@
 package com.cloudlabcopilot.diagnosis.domain.port;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 public interface ChatProviderPort {
 
@@ -11,6 +12,21 @@ public interface ChatProviderPort {
     ChatResponse chat(ChatRequest request);
 
     String promptVersion();
+
+    /**
+     * 流式调用支持（默认实现为同步降级）
+     */
+    default void streamChat(ChatRequest request, Consumer<String> onDelta, Runnable onComplete, Consumer<Throwable> onError) {
+        try {
+            ChatResponse resp = chat(request);
+            if (resp != null && resp.content() != null) {
+                onDelta.accept(resp.content());
+            }
+            onComplete.run();
+        } catch (Throwable t) {
+            onError.accept(t);
+        }
+    }
 
     record ChatRequest(String systemPrompt, List<ChatMessage> messages, int maxOutputChars) {
     }

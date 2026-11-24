@@ -29,15 +29,36 @@ public class DiagnosisProperties {
 
     @Data
     public static class Provider {
+        /**
+         * 提供者类型: NONE | MAAS | OPENAI_COMPATIBLE
+         */
         private String type = "NONE";
-        private String endpointUrl = "https://<待核实>";
-        private String modelName = "<待核实>";
-        private String authMode = "<待核实>";
+
+        /**
+         * 华为云 MaaS 或 OpenAI 兼容端点 URL
+         * 示例: https://infer-modelarts-cn-southwest-2.myhuaweicloud.com/v1/chat/completions
+         */
+        private String endpointUrl = "";
+
+        /**
+         * 模型名称，如 pangu-alpha、deepseek-r1、qwen2.5-72b 等
+         */
+        private String modelName = "default";
+
+        /**
+         * 认证模式: AUTO (自动识别) | BEARER (Authorization: Bearer <key>) | IAM_TOKEN (X-Auth-Token: <token>)
+         */
+        private String authMode = "AUTO";
+
+        /**
+         * API Key 或 Token
+         */
         private String apiKey = "";
-        private int syncTimeoutMs = 8000;
-        private int streamTimeoutMs = 20000;
-        private int maxRetries = 1;
-        private String promptVersion = "diag-p1";
+
+        private int syncTimeoutMs = 30000;
+        private int streamTimeoutMs = 60000;
+        private int maxRetries = 2;
+        private String promptVersion = "java-diag-v2";
     }
 
     @Data

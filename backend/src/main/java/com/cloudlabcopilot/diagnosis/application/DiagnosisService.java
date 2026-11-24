@@ -25,7 +25,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -81,11 +83,10 @@ public class DiagnosisService {
 
         List<KnowledgeCardEntity> cards = cardMapper.search(techStack, primaryKeyword, likeQuery);
         if (cards.isEmpty() && !"Java".equalsIgnoreCase(primaryKeyword)) {
-            // 尝试更宽泛的检索
             cards = cardMapper.search(null, primaryKeyword, likeQuery);
         }
 
-        // 4. 尝试通过 AI Provider 进行推理
+        // 4. 尝试通过华为云 MaaS / 大模型进行深度推理
         if (chatProvider.isPresent() && chatProvider.get().isConfigured()) {
             try {
                 AnswerView aiAnswer = tryAiDiagnosis(questionId, req, javaInfo, cards, techStack);
@@ -93,12 +94,54 @@ public class DiagnosisService {
                     return aiAnswer;
                 }
             } catch (Exception e) {
-                log.warn("AI Provider 推理失败，自动降级为规则与知识增强模式: {}", e.getMessage());
+                log.warn("华为云 MaaS 推理未成功完成，平滑降级为本地规则与知识增强模式: {}", e.getMessage());
             }
         }
 
-        // 5. 规则与知识库增强诊断（本地高可用引擎）
+        // 5. 规则与知识库增强诊断（本地高可用引擎兜底）
         return buildRuleAndKnowledgeAnswer(questionId, req, javaInfo, cards, techStack);
+    }
+
+    /**
+     * 华为云 MaaS 连通性测试接口
+     */
+    public Map<String, Object> testMaasConnection() {
+        Map<String, Object> result = new HashMap<>();
+        if (chatProvider.isEmpty()) {
+            result.put("connected", false);
+            result.put("reason", "未加载任何 ChatProvider（请检查 spring.cloudlab.diagnosis.provider.type 配置）");
+            return result;
+        }
+
+        ChatProviderPort provider = chatProvider.get();
+        result.put("providerType", provider.providerType());
+        result.put("configured", provider.isConfigured());
+
+        if (!provider.isConfigured()) {
+            result.put("connected", false);
+            result.put("reason", "MaaS 端点 (endpointUrl) 或 API Key 未在配置文件或 .env 中填入");
+            return result;
+        }
+
+        try {
+            long start = System.currentTimeMillis();
+            ChatProviderPort.ChatResponse resp = provider.chat(new ChatProviderPort.ChatRequest(
+                    "You are a helpful assistant.",
+                    List.of(new ChatProviderPort.ChatMessage("user", "Hello, please reply 'MaaS OK'.")),
+                    100));
+            long cost = System.currentTimeMillis() - start;
+
+            result.put("connected", true);
+            result.put("reply", resp.content());
+            result.put("model", resp.modelId());
+            result.put("latencyMs", cost);
+            result.put("message", "华为云 MaaS 大模型连通成功！");
+        } catch (Exception e) {
+            result.put("connected", false);
+            result.put("error", e.getMessage());
+            result.put("message", "MaaS 接口通信失败，请检查 endpointUrl、apiKey 与网络白名单");
+        }
+        return result;
     }
 
     private AnswerView tryAiDiagnosis(
@@ -110,52 +153,74 @@ public class DiagnosisService {
 
         ChatProviderPort provider = chatProvider.orElseThrow();
         StringBuilder sysPrompt = new StringBuilder();
-        sysPrompt.append("你是一位精通 Java、Spring Boot、MyBatis 与华为云架构的专家级诊断智能体。\n");
-        sysPrompt.append("请针对学生的提问或报错进行分析，回答必须包含：1. 核心原因定位；2. 最小安全修复下一步（提供代码修正片段）；3. 验证步骤。\n");
+        sysPrompt.append("你是一位精通 Java 架构、Spring Boot、MyBatis、JVM 调优与华为云的专家级诊断智能体（第十一届华为 ICT 大赛参赛作品 CloudLab Copilot 核心引擎）。\n");
+        sysPrompt.append("请针对学生的提问、报错堆栈或代码进行结构化诊断，输出必须涵盖以下四个方面：\n");
+        sysPrompt.append("1. 【问题本质与根本原因 (Root Cause)】: 明确指出发生错误的核心机制；\n");
+        sysPrompt.append("2. 【源码出错定位分析】: 结合堆栈指出在哪个类的哪一行代码（如已识别），以及可能引发该现象的上下文字段或注解；\n");
+        sysPrompt.append("3. 【最小安全修复步骤 (Safe Next Step)】: 提供清晰的修复代码片段（Java 代码或配置），确保安全无破坏性，一次只给一条核心解决动作；\n");
+        sysPrompt.append("4. 【排错验证方法】: 说明修改后如何通过测试或日志验证修复结果。\n");
+
         if (!cards.isEmpty()) {
-            sysPrompt.append("参考以下知识条目：\n");
+            sysPrompt.append("\n参考以下知识库关联条目：\n");
             for (int i = 0; i < Math.min(2, cards.size()); i++) {
                 sysPrompt.append("- ").append(cards.get(i).getTitle()).append(": ").append(cards.get(i).getSymptom()).append("\n");
             }
         }
 
         StringBuilder userPrompt = new StringBuilder();
-        userPrompt.append("【用户问题】: ").append(req.question()).append("\n");
+        userPrompt.append("【用户问题 / 报错日志】:\n").append(req.question()).append("\n");
+        if (req.pastedText() != null && !req.pastedText().isBlank()) {
+            userPrompt.append("【附带代码/堆栈片段】:\n").append(req.pastedText()).append("\n");
+        }
         if (javaInfo.detected()) {
-            userPrompt.append("【堆栈感知】: 异常类型=").append(javaInfo.exceptionClass())
-                    .append(", 根本原因=").append(javaInfo.rootCause())
-                    .append(javaInfo.userCodeLocation() != null ? ", 源码位置=" + javaInfo.userCodeLocation() : "").append("\n");
+            userPrompt.append("\n【系统前置 AST/堆栈感知结果】:\n")
+                    .append("- 异常类别: ").append(javaInfo.errorCategory()).append("\n")
+                    .append("- 异常类型: ").append(javaInfo.exceptionClass()).append("\n")
+                    .append("- 初步提取的 Root Cause: ").append(javaInfo.rootCause()).append("\n");
+            if (javaInfo.userCodeLocation() != null) {
+                userPrompt.append("- 提取出的用户源码定位: ").append(javaInfo.userCodeLocation()).append("\n");
+            }
         }
 
         ChatProviderPort.ChatResponse resp = provider.chat(new ChatProviderPort.ChatRequest(
                 sysPrompt.toString(),
                 List.of(new ChatProviderPort.ChatMessage("user", userPrompt.toString())),
-                2000));
+                3000));
 
         if (resp != null && resp.content() != null && !resp.content().isBlank()) {
             List<CitationView> citations = buildCitations(cards);
-            String safeNextStep = "按照上述建议修改代码并重新编译运行验证";
+            String safeNextStep = extractSafeNextStep(resp.content(), javaInfo);
+
             SafetyCheckResult nextStepCheck = safetyChecker.checkSuggestion(resp.content());
             if (nextStepCheck.dangerous()) {
                 safeNextStep = nextStepCheck.safeAlternative();
             }
+
+            String causeSummary = javaInfo.detected() ? javaInfo.rootCause() : "华为云 MaaS 大模型综合诊断结论";
 
             return new AnswerView(
                     questionId,
                     "NORMAL",
                     restate(req.question()),
                     resp.content(),
-                    List.of(new CauseView(javaInfo.detected() ? javaInfo.rootCause() : "大模型综合诊断结论", "HIGH", citations)),
-                    new NextStepView(safeNextStep, "观察编译与启动日志是否正常", "LOW", citations),
+                    List.of(new CauseView(causeSummary, "HIGH", citations)),
+                    new NextStepView(safeNextStep, "重新编译并启动应用，观察启动日志或运行结果是否正常", "LOW", citations),
                     citations,
                     "HIGH",
-                    "基于华为云智能模型与 Java 异常感知联合推理",
+                    "基于华为云 MaaS 大模型与 Java 异常感知引擎联合推理",
                     new ArrayList<>(),
-                    nextStepCheck.dangerous() ? "注意安全提示: " + nextStepCheck.description() : "系统不会自动执行破坏性操作，请自行验证。",
+                    nextStepCheck.dangerous() ? "安全护栏提醒: " + nextStepCheck.description() : "系统已通过危险操作安全审查，不会执行破坏性命令。",
                     techStack,
                     javaInfo.detected() ? "COMPLETE" : "PARTIAL");
         }
         return null;
+    }
+
+    private String extractSafeNextStep(String content, JavaErrorInfo javaInfo) {
+        if (javaInfo.detected() && javaInfo.userCodeLocation() != null) {
+            return "前往 " + javaInfo.userCodeLocation() + " 根据大模型建议修改代码并重新编译。";
+        }
+        return "请参考上方大模型给出的【最小安全修复步骤】进行代码或配置修正。";
     }
 
     private AnswerView buildRuleAndKnowledgeAnswer(
@@ -174,8 +239,7 @@ public class DiagnosisService {
         String confidenceReason;
 
         if (javaInfo.detected()) {
-            // 成功解析到 Java 堆栈或典型错误
-            explanation = "【Java 异常定位与诊断】\n"
+            explanation = "【Java 异常定位与诊断（本地智能感知引擎）】\n"
                     + "• 异常分类: " + javaInfo.errorCategory() + "\n"
                     + "• 根本原因: " + javaInfo.rootCause() + "\n"
                     + (javaInfo.userCodeLocation() != null ? "• 目标源码定位: " + javaInfo.userCodeLocation() + "\n" : "")
@@ -188,7 +252,6 @@ public class DiagnosisService {
             confidence = "HIGH";
             confidenceReason = "成功提取 Java 错误堆栈与源码定位（本地专家感知引擎）";
         } else if (!cards.isEmpty()) {
-            // 匹配到预置知识卡片
             KnowledgeCardEntity card = cards.get(0);
             List<KnowledgeCardCauseEntity> dbCauses = causeMapper.selectList(
                     new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
@@ -205,8 +268,7 @@ public class DiagnosisService {
             confidence = "MEDIUM";
             confidenceReason = "匹配到预置技术知识卡片";
         } else {
-            // 未匹配到
-            explanation = "未能在知识库中找到高度吻合的记录。已对问题进行关键词提取，建议提供完整代码或详细异常堆栈。";
+            explanation = "未能在知识库中找到高度吻合的记录。建议提供完整代码或详细异常堆栈。";
             causes.add(new CauseView("线索不充分，需补充上下文", "LOW", citations));
             safeNextStep = "请提供具体的报错日志（含完整 StackTrace）或当前调用的 Java 类代码。";
             confidence = "LOW";
@@ -228,7 +290,7 @@ public class DiagnosisService {
                 citations,
                 confidence,
                 confidenceReason,
-                javaInfo.detected() ? List.of("当前运行在离线智能感知模式") : List.of("缺少完整异常堆栈"),
+                javaInfo.detected() ? List.of("当前运行在本地离线专家感知模式") : List.of("缺少完整异常堆栈"),
                 nextStepCheck.dangerous() ? "安全护栏拦截: " + nextStepCheck.description() : "系统不会自动执行任何命令，请在安全环境中验证。",
                 techStack,
                 javaInfo.detected() ? "COMPLETE" : "PARTIAL");

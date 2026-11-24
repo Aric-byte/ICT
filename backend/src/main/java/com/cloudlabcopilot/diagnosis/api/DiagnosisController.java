@@ -23,8 +23,8 @@ import java.util.Optional;
 @RequestMapping("/api/v1/diagnosis")
 public class DiagnosisController {
 
-    private static final String STREAM_VERSION = "1.0";
-    private static final int CHUNK_MAX = 200;
+    private static final String STREAM_VERSION = "2.0";
+    private static final int CHUNK_MAX = 150;
 
     private final DiagnosisService service;
     private final Optional<ChatProviderPort> chatProvider;
@@ -34,14 +34,20 @@ public class DiagnosisController {
         this.chatProvider = chatProvider;
     }
 
+    /**
+     * 同步问答诊断接口
+     */
     @PostMapping("/questions")
     public ApiResponse<AnswerView> ask(@RequestBody AskRequest req) {
         return ApiResponse.success(service.ask(req));
     }
 
+    /**
+     * SSE 实时流式诊断接口（支持前端打字机效果）
+     */
     @PostMapping(value = "/questions/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestBody AskRequest req) {
-        SseEmitter emitter = new SseEmitter(20000L);
+        SseEmitter emitter = new SseEmitter(60000L);
         int[] seq = { 0 };
         try {
             AnswerView answer = service.ask(req);
@@ -50,17 +56,21 @@ public class DiagnosisController {
                     "techStack", nvl(answer.techStack()),
                     "contextCompleteness", nvl(answer.contextCompleteness())));
             send(emitter, seq, "restate", Map.of("restate", nvl(answer.restate())));
+
             String explanation = nvl(answer.explanation());
             for (int i = 0; i < explanation.length(); i += CHUNK_MAX) {
                 String delta = explanation.substring(i, Math.min(i + CHUNK_MAX, explanation.length()));
                 send(emitter, seq, "chunk", Map.of("section", "EXPLANATION", "delta", delta));
             }
+
             send(emitter, seq, "causes", Map.of("causes", answer.causes()));
             send(emitter, seq, "citations", Map.of("citations", answer.citations()));
             send(emitter, seq, "next_step", Map.of("nextStep", answer.nextStep(), "safetyChecked", true));
+
             if (!"NORMAL".equals(answer.generationStatus())) {
                 send(emitter, seq, "degraded", Map.of("generationStatus", answer.generationStatus()));
             }
+
             send(emitter, seq, "final", answer);
             emitter.complete();
         } catch (Exception e) {
@@ -68,13 +78,24 @@ public class DiagnosisController {
                 send(emitter, seq, "error",
                         Map.of("message", e.getMessage() == null ? "stream error" : e.getMessage()));
             } catch (Exception ignored) {
-                // ignore send failure on error path
+                // ignore send failure
             }
             emitter.completeWithError(e);
         }
         return emitter;
     }
 
+    /**
+     * 华为云 MaaS 连通性在线测试接口
+     */
+    @PostMapping("/test-maas")
+    public ApiResponse<Map<String, Object>> testMaas() {
+        return ApiResponse.success(service.testMaasConnection());
+    }
+
+    /**
+     * 查询当前智能体运行能力与 MaaS 配置状态
+     */
     @GetMapping("/capabilities")
     public ApiResponse<Map<String, Object>> capabilities() {
         String activeProvider = chatProvider.map(ChatProviderPort::providerType).orElse("NONE");
@@ -84,11 +105,11 @@ public class DiagnosisController {
                 "provider", activeProvider,
                 "configured", isConfigured,
                 "streamVersion", STREAM_VERSION,
-                "vectorEnabled", false,
                 "events", List.of(
                         "stream_version", "context", "restate", "chunk",
                         "causes", "citations", "next_step", "degraded", "final", "error"),
-                "note", isConfigured ? "已启用 " + activeProvider + " 智能模型" : "当前运行在 Java 专属智能感知与知识库高可用模式"));
+                "status", isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY",
+                "note", isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）"));
     }
 
     private void send(SseEmitter emitter, int[] seq, String name, Object data) throws IOException {

@@ -48,10 +48,20 @@ mybatis-plus:
       logic-delete-field: deleted
       logic-delete-value: 1
       logic-not-delete-value: 0
+
 cloudlab:
   demo:
     seed:
       enabled: false
+  diagnosis:
+    provider:
+      type: ${CLOUDLAB_DIAGNOSIS_PROVIDER_TYPE:MAAS}
+      endpoint-url: ${MAAS_ENDPOINT_URL:${CLOUDLAB_DIAGNOSIS_PROVIDER_ENDPOINT_URL:https://infer-modelarts-cn-southwest-2.myhuaweicloud.com/v1/chat/completions}}
+      api-key: ${MAAS_API_KEY:${CLOUDLAB_DIAGNOSIS_PROVIDER_API_KEY:}}
+      model-name: ${MAAS_MODEL:${CLOUDLAB_DIAGNOSIS_PROVIDER_MODEL_NAME:default}}
+      auth-mode: ${MAAS_AUTH_MODE:AUTO}
+      sync-timeout-ms: 30000
+      stream-timeout-ms: 60000
   lab:
     catalog:
       default-page-size: 20
