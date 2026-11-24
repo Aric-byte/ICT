@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
     advanceSession,
@@ -14,7 +14,7 @@ function SessionDetail() {
     const [timeline, setTimeline] = useState<TimelineItem[]>([])
     const [error, setError] = useState('')
 
-    const refresh = () => {
+    const refresh = useCallback(() => {
         if (!sessionId) return
         Promise.all([getSessionContext(sessionId), getTimeline(sessionId)])
             .then(([c, t]) => {
@@ -22,11 +22,11 @@ function SessionDetail() {
                 setTimeline(t)
             })
             .catch((err) => setError(err.message))
-    }
+    }, [sessionId])
 
     useEffect(() => {
         refresh()
-    }, [sessionId])
+    }, [refresh])
 
     const handleAdvance = () => {
         if (!ctx || !sessionId) return
