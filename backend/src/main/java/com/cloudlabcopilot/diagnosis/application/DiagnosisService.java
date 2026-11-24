@@ -1,6 +1,19 @@
 package com.cloudlabcopilot.diagnosis.application;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
 import com.cloudlabcopilot.common.response.ErrorCode;
@@ -18,17 +31,6 @@ import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardCauseMap
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
 import com.cloudlabcopilot.safety.application.SafetyChecker;
 import com.cloudlabcopilot.safety.domain.model.SafetyCheckResult;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class DiagnosisService {
@@ -78,7 +80,8 @@ public class DiagnosisService {
 
         // 3. 确定技术栈与关键词检索
         String techStack = resolveTechStack(req.techStack(), javaInfo);
-        String primaryKeyword = !javaInfo.keywords().isEmpty() ? javaInfo.keywords().get(0) : "Java";
+        String primaryKeyword =
+                !javaInfo.keywords().isEmpty() ? javaInfo.keywords().get(0) : "Java";
         String likeQuery = "%" + primaryKeyword + "%";
 
         List<KnowledgeCardEntity> cards = cardMapper.search(techStack, primaryKeyword, likeQuery);
@@ -153,7 +156,8 @@ public class DiagnosisService {
 
         ChatProviderPort provider = chatProvider.orElseThrow();
         StringBuilder sysPrompt = new StringBuilder();
-        sysPrompt.append("你是一位精通 Java 架构、Spring Boot、MyBatis、JVM 调优与华为云的专家级诊断智能体（第十一届华为 ICT 大赛参赛作品 CloudLab Copilot 核心引擎）。\n");
+        sysPrompt.append(
+                "你是一位精通 Java 架构、Spring Boot、MyBatis、JVM 调优与华为云的专家级诊断智能体（第十一届华为 ICT 大赛参赛作品 CloudLab Copilot 核心引擎）。\n");
         sysPrompt.append("请针对学生的提问、报错堆栈或代码进行结构化诊断，输出必须涵盖以下四个方面：\n");
         sysPrompt.append("1. 【问题本质与根本原因 (Root Cause)】: 明确指出发生错误的核心机制；\n");
         sysPrompt.append("2. 【源码出错定位分析】: 结合堆栈指出在哪个类的哪一行代码（如已识别），以及可能引发该现象的上下文字段或注解；\n");
@@ -163,7 +167,12 @@ public class DiagnosisService {
         if (!cards.isEmpty()) {
             sysPrompt.append("\n参考以下知识库关联条目：\n");
             for (int i = 0; i < Math.min(2, cards.size()); i++) {
-                sysPrompt.append("- ").append(cards.get(i).getTitle()).append(": ").append(cards.get(i).getSymptom()).append("\n");
+                sysPrompt
+                        .append("- ")
+                        .append(cards.get(i).getTitle())
+                        .append(": ")
+                        .append(cards.get(i).getSymptom())
+                        .append("\n");
             }
         }
 
@@ -173,19 +182,27 @@ public class DiagnosisService {
             userPrompt.append("【附带代码/堆栈片段】:\n").append(req.pastedText()).append("\n");
         }
         if (javaInfo.detected()) {
-            userPrompt.append("\n【系统前置 AST/堆栈感知结果】:\n")
-                    .append("- 异常类别: ").append(javaInfo.errorCategory()).append("\n")
-                    .append("- 异常类型: ").append(javaInfo.exceptionClass()).append("\n")
-                    .append("- 初步提取的 Root Cause: ").append(javaInfo.rootCause()).append("\n");
+            userPrompt
+                    .append("\n【系统前置 AST/堆栈感知结果】:\n")
+                    .append("- 异常类别: ")
+                    .append(javaInfo.errorCategory())
+                    .append("\n")
+                    .append("- 异常类型: ")
+                    .append(javaInfo.exceptionClass())
+                    .append("\n")
+                    .append("- 初步提取的 Root Cause: ")
+                    .append(javaInfo.rootCause())
+                    .append("\n");
             if (javaInfo.userCodeLocation() != null) {
-                userPrompt.append("- 提取出的用户源码定位: ").append(javaInfo.userCodeLocation()).append("\n");
+                userPrompt
+                        .append("- 提取出的用户源码定位: ")
+                        .append(javaInfo.userCodeLocation())
+                        .append("\n");
             }
         }
 
         ChatProviderPort.ChatResponse resp = provider.chat(new ChatProviderPort.ChatRequest(
-                sysPrompt.toString(),
-                List.of(new ChatProviderPort.ChatMessage("user", userPrompt.toString())),
-                3000));
+                sysPrompt.toString(), List.of(new ChatProviderPort.ChatMessage("user", userPrompt.toString())), 3000));
 
         if (resp != null && resp.content() != null && !resp.content().isBlank()) {
             List<CitationView> citations = buildCitations(cards);
@@ -253,8 +270,8 @@ public class DiagnosisService {
             confidenceReason = "成功提取 Java 错误堆栈与源码定位（本地专家感知引擎）";
         } else if (!cards.isEmpty()) {
             KnowledgeCardEntity card = cards.get(0);
-            List<KnowledgeCardCauseEntity> dbCauses = causeMapper.selectList(
-                    new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
+            List<KnowledgeCardCauseEntity> dbCauses =
+                    causeMapper.selectList(new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
                             .eq(KnowledgeCardCauseEntity::getCardId, card.getId())
                             .orderByAsc(KnowledgeCardCauseEntity::getSortNo));
 
@@ -300,12 +317,14 @@ public class DiagnosisService {
         if (cards == null || cards.isEmpty()) {
             return new ArrayList<>();
         }
-        return cards.stream().limit(3).map(card -> new CitationView(
-                "KNOWLEDGE_CARD",
-                String.valueOf(card.getId()),
-                card.getTitle(),
-                truncate(card.getSymptom(), 150)
-        )).toList();
+        return cards.stream()
+                .limit(3)
+                .map(card -> new CitationView(
+                        "KNOWLEDGE_CARD",
+                        String.valueOf(card.getId()),
+                        card.getTitle(),
+                        truncate(card.getSymptom(), 150)))
+                .toList();
     }
 
     private String resolveTechStack(String requestedTech, JavaErrorInfo javaInfo) {

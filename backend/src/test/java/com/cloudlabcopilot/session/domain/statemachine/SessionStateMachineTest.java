@@ -1,13 +1,14 @@
 package com.cloudlabcopilot.session.domain.statemachine;
 
-import com.cloudlabcopilot.common.exception.BusinessException;
-import com.cloudlabcopilot.session.domain.model.EventType;
-import com.cloudlabcopilot.session.domain.model.SessionStatus;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.cloudlabcopilot.common.exception.BusinessException;
+import com.cloudlabcopilot.session.domain.model.EventType;
+import com.cloudlabcopilot.session.domain.model.SessionStatus;
 
 @DisplayName("会话状态机测试")
 class SessionStateMachineTest {
@@ -17,15 +18,13 @@ class SessionStateMachineTest {
     @Test
     @DisplayName("进行中可暂停")
     void pauseFromInProgress() {
-        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.PAUSED))
-                .isEqualTo(SessionStatus.PAUSED);
+        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.PAUSED)).isEqualTo(SessionStatus.PAUSED);
     }
 
     @Test
     @DisplayName("暂停可恢复为进行中")
     void resumeFromPaused() {
-        assertThat(machine.resolve(SessionStatus.PAUSED, EventType.RESUMED))
-                .isEqualTo(SessionStatus.IN_PROGRESS);
+        assertThat(machine.resolve(SessionStatus.PAUSED, EventType.RESUMED)).isEqualTo(SessionStatus.IN_PROGRESS);
     }
 
     @Test

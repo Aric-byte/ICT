@@ -4,14 +4,11 @@ import java.util.List;
 
 public final class KnowledgeDtos {
 
-    private KnowledgeDtos() {
-    }
+    private KnowledgeDtos() {}
 
-    public record ErrorPatternDto(String pattern, String matchType, int sortNo) {
-    }
+    public record ErrorPatternDto(String pattern, String matchType, int sortNo) {}
 
-    public record CauseDto(String text, String confidence, int sortNo) {
-    }
+    public record CauseDto(String text, String confidence, int sortNo) {}
 
     public record CreateCardRequest(
             String techStack,
@@ -24,11 +21,9 @@ public final class KnowledgeDtos {
             String sourceRef,
             List<String> applicableVersions,
             List<ErrorPatternDto> errorPatterns,
-            List<CauseDto> causes) {
-    }
+            List<CauseDto> causes) {}
 
-    public record UpdateStatusRequest(String status, String reviewStatus) {
-    }
+    public record UpdateStatusRequest(String status, String reviewStatus) {}
 
     public record CardView(
             Long id,
@@ -38,9 +33,7 @@ public final class KnowledgeDtos {
             String safeNextStep,
             String status,
             String reviewStatus,
-            List<String> applicableVersions) {
-    }
+            List<String> applicableVersions) {}
 
-    public record PagedCards(List<CardView> items, long total, int page, int pageSize) {
-    }
+    public record PagedCards(List<CardView> items, long total, int page, int pageSize) {}
 }

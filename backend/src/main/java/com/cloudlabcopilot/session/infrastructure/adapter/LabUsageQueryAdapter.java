@@ -1,8 +1,9 @@
 package com.cloudlabcopilot.session.infrastructure.adapter;
 
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.lab.domain.port.LabUsageQueryPort;
 import com.cloudlabcopilot.session.infrastructure.mapper.SessionMapper;
-import org.springframework.stereotype.Component;
 
 @Component
 public class LabUsageQueryAdapter implements LabUsageQueryPort {

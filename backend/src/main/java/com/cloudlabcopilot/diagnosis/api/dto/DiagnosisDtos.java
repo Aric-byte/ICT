@@ -4,26 +4,16 @@ import java.util.List;
 
 public final class DiagnosisDtos {
 
-    private DiagnosisDtos() {
-    }
+    private DiagnosisDtos() {}
 
-    public record AskRequest(
-            String question,
-            String labCode,
-            String sessionId,
-            String techStack,
-            String pastedText) {
-    }
+    public record AskRequest(String question, String labCode, String sessionId, String techStack, String pastedText) {}
 
-    public record CitationView(String sourceType, String sourceRef, String title, String excerpt) {
-    }
+    public record CitationView(String sourceType, String sourceRef, String title, String excerpt) {}
 
-    public record CauseView(String text, String confidence, List<CitationView> citations) {
-    }
+    public record CauseView(String text, String confidence, List<CitationView> citations) {}
 
     public record NextStepView(
-            String action, String expectedObservation, String riskLevel, List<CitationView> citations) {
-    }
+            String action, String expectedObservation, String riskLevel, List<CitationView> citations) {}
 
     public record AnswerView(
             String questionId,
@@ -38,6 +28,5 @@ public final class DiagnosisDtos {
             List<String> evidenceGaps,
             String safetyNotice,
             String techStack,
-            String contextCompleteness) {
-    }
+            String contextCompleteness) {}
 }

@@ -1,6 +1,5 @@
 package com.cloudlabcopilot.common.trace;
 
-import com.cloudlabcopilot.common.response.ApiResponse;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
@@ -9,12 +8,13 @@ import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
+import com.cloudlabcopilot.common.response.ApiResponse;
+
 @RestControllerAdvice
 public class ApiResponseTraceAdvice implements ResponseBodyAdvice<Object> {
 
     @Override
-    public boolean supports(
-            MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
+    public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
         return true;
     }
 

@@ -18,6 +18,5 @@ public interface KnowledgeCardQueryPort {
             String reviewStatus,
             List<String> applicableVersions,
             String sourceType,
-            String sourceRef) {
-    }
+            String sourceRef) {}
 }

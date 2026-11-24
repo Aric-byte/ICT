@@ -1,11 +1,11 @@
 package com.cloudlabcopilot.diagnosis.domain.parser;
 
-import org.springframework.stereotype.Component;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Component;
 
 /**
  * Java 专属感知解析器：负责从提问与日志文本中抽取 Java 异常类、根本原因、用户代码出错行及核心关键词
@@ -26,16 +26,15 @@ public class JavaErrorParser {
             "(?:\\[ERROR\\]\\s+)?(?:[^:\r\n]+):(?:\\[(\\d+),(\\d+)\\]|(\\d+):)\\s*(cannot find symbol|package [\\w.]+ does not exist|incompatible types|unreported exception[^\r\n]+)");
 
     // 匹配 Spring 端口被占用
-    private static final Pattern PORT_IN_USE_PATTERN = Pattern.compile(
-            "(?i)Port\\s+(\\d+)\\s+was already in use");
+    private static final Pattern PORT_IN_USE_PATTERN = Pattern.compile("(?i)Port\\s+(\\d+)\\s+was already in use");
 
     // 匹配 Spring Bean 缺失
-    private static final Pattern NO_SUCH_BEAN_PATTERN = Pattern.compile(
-            "(?i)No qualifying bean of type ['\"]?([\\w.]+)['\"]? available");
+    private static final Pattern NO_SUCH_BEAN_PATTERN =
+            Pattern.compile("(?i)No qualifying bean of type ['\"]?([\\w.]+)['\"]? available");
 
     // 匹配 MyBatis Invalid bound statement
-    private static final Pattern MYBATIS_BOUND_PATTERN = Pattern.compile(
-            "(?i)Invalid bound statement \\(not found\\):\\s*([\\w.]+)");
+    private static final Pattern MYBATIS_BOUND_PATTERN =
+            Pattern.compile("(?i)Invalid bound statement \\(not found\\):\\s*([\\w.]+)");
 
     public JavaErrorInfo parse(String text) {
         if (text == null || text.isBlank()) {
@@ -121,7 +120,8 @@ public class JavaErrorParser {
             String file = stackMatcher.group(3);
             String line = stackMatcher.group(4);
             if (className != null && !isFrameworkClass(className)) {
-                userCodeLocation = className + "." + method + "(" + (file != null ? file : "Unknown") + (line != null ? ":" + line : "") + ")";
+                userCodeLocation = className + "." + method + "(" + (file != null ? file : "Unknown")
+                        + (line != null ? ":" + line : "") + ")";
                 break;
             }
         }
@@ -167,7 +167,10 @@ public class JavaErrorParser {
         if (exClass.contains("Bean") || exClass.contains("Spring") || exClass.contains("Context")) {
             return "SPRING_FRAMEWORK";
         }
-        if (exClass.contains("Sql") || exClass.contains("MyBatis") || exClass.contains("Jdbc") || exClass.contains("Persistence")) {
+        if (exClass.contains("Sql")
+                || exClass.contains("MyBatis")
+                || exClass.contains("Jdbc")
+                || exClass.contains("Persistence")) {
             return "MYBATIS_DATABASE";
         }
         if (exClass.contains("IO") || exClass.contains("File") || exClass.contains("Socket")) {

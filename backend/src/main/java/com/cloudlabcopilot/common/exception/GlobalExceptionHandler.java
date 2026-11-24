@@ -1,10 +1,9 @@
 package com.cloudlabcopilot.common.exception;
 
-import com.cloudlabcopilot.common.constant.AppConstants;
-import com.cloudlabcopilot.common.response.ApiResponse;
-import com.cloudlabcopilot.common.response.ErrorCode;
-import com.cloudlabcopilot.common.response.ResultCode;
+import java.util.stream.Collectors;
+
 import jakarta.validation.ConstraintViolationException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -18,7 +17,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
-import java.util.stream.Collectors;
+import com.cloudlabcopilot.common.constant.AppConstants;
+import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.common.response.ErrorCode;
+import com.cloudlabcopilot.common.response.ResultCode;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -91,7 +93,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ApiResponse<Void> handleDataIntegrity(DataIntegrityViolationException e) {
-        String cause = e.getMostSpecificCause() == null ? "" : e.getMostSpecificCause().getMessage();
+        String cause =
+                e.getMostSpecificCause() == null ? "" : e.getMostSpecificCause().getMessage();
         log.warn("数据完整性冲突: {}", cause);
         String lower = cause == null ? "" : cause.toLowerCase();
         if (lower.contains("unique") || lower.contains("duplicate") || lower.contains("uk_")) {

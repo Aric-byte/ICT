@@ -1,6 +1,7 @@
 package com.cloudlabcopilot.common.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -35,7 +36,8 @@ public class ApiResponse<T> {
     }
 
     public static <T> ApiResponse<T> error(ErrorCode errorCode, Object details) {
-        return new ApiResponse<>(errorCode.getHttpCode(), errorCode.getMessage(), null, null, errorCode.name(), details);
+        return new ApiResponse<>(
+                errorCode.getHttpCode(), errorCode.getMessage(), null, null, errorCode.name(), details);
     }
 
     public static <T> ApiResponse<T> error(int code, String message, ErrorCode errorCode) {

@@ -1,5 +1,19 @@
 package com.cloudlabcopilot.lab.api;
 
+import java.util.List;
+
+import jakarta.validation.Valid;
+
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
 import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.common.security.CurrentOperator;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
@@ -7,12 +21,10 @@ import com.cloudlabcopilot.lab.api.dto.LabDtos.CreateLabRequest;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.LabDetailView;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.LabSummaryView;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.PagedLabView;
-import com.cloudlabcopilot.lab.api.dto.LabDtos.PreconditionDto;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.PreconditionView;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.SavePreconditionsRequest;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.SaveStepsRequest;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.StartEligibilityView;
-import com.cloudlabcopilot.lab.api.dto.LabDtos.StepDto;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.StepView;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.SwitchVersionRequest;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.UpdateLabRequest;
@@ -27,18 +39,6 @@ import com.cloudlabcopilot.lab.domain.model.Precondition;
 import com.cloudlabcopilot.lab.domain.model.PreconditionLevel;
 import com.cloudlabcopilot.lab.domain.model.PreconditionType;
 import com.cloudlabcopilot.lab.domain.model.TechStack;
-import jakarta.validation.Valid;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/labs")
@@ -91,8 +91,7 @@ public class LabController {
     }
 
     @DeleteMapping("/{labCode}")
-    public ApiResponse<Void> delete(
-            @PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<Void> delete(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
         commandService.deleteLab(labCode, op.operatorId());
         return ApiResponse.success();
     }
@@ -146,15 +145,13 @@ public class LabController {
     }
 
     @PostMapping("/{labCode}/publish")
-    public ApiResponse<Void> publish(
-            @PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<Void> publish(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
         commandService.publish(labCode, op.operatorId());
         return ApiResponse.success();
     }
 
     @PostMapping("/{labCode}/unpublish")
-    public ApiResponse<Void> unpublish(
-            @PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<Void> unpublish(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
         commandService.unpublish(labCode, op.operatorId());
         return ApiResponse.success();
     }
@@ -190,9 +187,7 @@ public class LabController {
 
     @PostMapping("/{labCode}/versions/{versionNo}/archive")
     public ApiResponse<Void> archiveVersion(
-            @PathVariable String labCode,
-            @PathVariable int versionNo,
-            @CurrentOperator OperatorPrincipal op) {
+            @PathVariable String labCode, @PathVariable int versionNo, @CurrentOperator OperatorPrincipal op) {
         commandService.archiveVersion(labCode, versionNo, op.operatorId());
         return ApiResponse.success();
     }
@@ -209,8 +204,7 @@ public class LabController {
     }
 
     @GetMapping("/{labCode}/versions/{versionNo}")
-    public ApiResponse<LabDetailView> versionDetail(
-            @PathVariable String labCode, @PathVariable int versionNo) {
+    public ApiResponse<LabDetailView> versionDetail(@PathVariable String labCode, @PathVariable int versionNo) {
         return ApiResponse.success(queryService.getVersionDetail(labCode, versionNo));
     }
 

@@ -1,9 +1,9 @@
 package com.cloudlabcopilot.diagnosis.domain.parser;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("Java 错误感知解析器测试")
 class JavaErrorParserTest {
@@ -13,7 +13,8 @@ class JavaErrorParserTest {
     @Test
     @DisplayName("精准识别 NPE 与用户代码行号")
     void parseNullPointerException() {
-        String log = """
+        String log =
+                """
                 java.lang.NullPointerException: Cannot invoke "String.length()" because "name" is null
                     at com.example.demo.service.UserServiceImpl.getUser(UserServiceImpl.java:42)
                     at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:880)
@@ -21,7 +22,8 @@ class JavaErrorParserTest {
         JavaErrorInfo info = parser.parse(log);
         assertThat(info.detected()).isTrue();
         assertThat(info.exceptionClass()).isEqualTo("NullPointerException");
-        assertThat(info.userCodeLocation()).isEqualTo("com.example.demo.service.UserServiceImpl.getUser(UserServiceImpl.java:42)");
+        assertThat(info.userCodeLocation())
+                .isEqualTo("com.example.demo.service.UserServiceImpl.getUser(UserServiceImpl.java:42)");
         assertThat(info.errorCategory()).isEqualTo("RUNTIME_EXCEPTION");
     }
 
@@ -50,7 +52,8 @@ class JavaErrorParserTest {
     @Test
     @DisplayName("精准识别 MyBatis 绑定失效")
     void parseMyBatisBinding() {
-        String log = "org.apache.ibatis.binding.BindingException: Invalid bound statement (not found): com.example.mapper.UserMapper.selectById";
+        String log =
+                "org.apache.ibatis.binding.BindingException: Invalid bound statement (not found): com.example.mapper.UserMapper.selectById";
         JavaErrorInfo info = parser.parse(log);
         assertThat(info.detected()).isTrue();
         assertThat(info.exceptionClass()).isEqualTo("BindingException");

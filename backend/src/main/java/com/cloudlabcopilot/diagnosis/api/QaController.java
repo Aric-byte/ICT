@@ -1,10 +1,8 @@
 package com.cloudlabcopilot.diagnosis.api;
 
-import com.cloudlabcopilot.common.response.ApiResponse;
-import com.cloudlabcopilot.common.security.CurrentOperator;
-import com.cloudlabcopilot.common.security.OperatorPrincipal;
-import com.cloudlabcopilot.diagnosis.application.QaThreadService;
-import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisThreadEntity;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,8 +11,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.HashMap;
-import java.util.Map;
+import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.common.security.CurrentOperator;
+import com.cloudlabcopilot.common.security.OperatorPrincipal;
+import com.cloudlabcopilot.diagnosis.application.QaThreadService;
+import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisThreadEntity;
 
 @RestController
 @RequestMapping("/api/v1/diagnosis")
@@ -29,7 +30,8 @@ public class QaController {
     @PostMapping("/threads")
     public ApiResponse<Map<String, Object>> createThread(
             @RequestBody Map<String, Object> req, @CurrentOperator OperatorPrincipal op) {
-        Long labId = req.get("labId") == null ? null : Long.valueOf(req.get("labId").toString());
+        Long labId =
+                req.get("labId") == null ? null : Long.valueOf(req.get("labId").toString());
         String title = req.get("title") == null ? null : req.get("title").toString();
         DiagnosisThreadEntity t = service.createThread(labId, op.operatorId(), title);
         return ApiResponse.success(view(t));
@@ -67,7 +69,9 @@ public class QaController {
         m.put("labId", t.getLabId());
         m.put("title", t.getTitle());
         m.put("expiresAt", t.getExpiresAt() == null ? null : t.getExpiresAt().toString());
-        m.put("lastActiveAt", t.getLastActiveAt() == null ? null : t.getLastActiveAt().toString());
+        m.put(
+                "lastActiveAt",
+                t.getLastActiveAt() == null ? null : t.getLastActiveAt().toString());
         return m;
     }
 }

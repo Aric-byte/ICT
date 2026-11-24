@@ -1,11 +1,12 @@
 package com.cloudlabcopilot.lab.infrastructure.entity;
 
+import java.time.OffsetDateTime;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.Data;
 
-import java.time.OffsetDateTime;
+import lombok.Data;
 
 @Data
 @TableName("lab_version")
@@ -13,6 +14,7 @@ public class LabVersionEntity {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+
     private Long labId;
     private Integer versionNo;
     private String status;

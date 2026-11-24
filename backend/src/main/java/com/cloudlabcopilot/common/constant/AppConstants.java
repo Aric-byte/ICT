@@ -2,8 +2,7 @@ package com.cloudlabcopilot.common.constant;
 
 public final class AppConstants {
 
-    private AppConstants() {
-    }
+    private AppConstants() {}
 
     public static final String API_PREFIX = "/api";
     public static final String API_V1_PREFIX = "/api/v1";

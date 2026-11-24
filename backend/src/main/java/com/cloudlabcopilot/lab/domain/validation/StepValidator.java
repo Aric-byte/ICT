@@ -1,11 +1,12 @@
 package com.cloudlabcopilot.lab.domain.validation;
 
+import java.util.List;
+
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.lab.domain.model.LabStep;
-import org.springframework.stereotype.Component;
-
-import java.util.List;
 
 @Component
 public class StepValidator {
@@ -25,7 +26,9 @@ public class StepValidator {
                 throw new BusinessException(ErrorCode.LAB_STEP_SEQUENCE_INVALID, "缺少步骤序号 " + expected);
             }
             expected++;
-            if (step.getTitle() == null || step.getTitle().isBlank() || step.getTitle().length() > 120) {
+            if (step.getTitle() == null
+                    || step.getTitle().isBlank()
+                    || step.getTitle().length() > 120) {
                 throw new BusinessException(ErrorCode.FIELD_REQUIRED, "步骤标题长度需在 1~120");
             }
             if (step.getInstruction() == null

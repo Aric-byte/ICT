@@ -1,8 +1,9 @@
 package com.cloudlabcopilot.diagnosis.infrastructure.provider;
 
-import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+
+import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
 
 @Component
 @ConditionalOnProperty(name = "cloudlab.diagnosis.provider.type", havingValue = "NONE", matchIfMissing = true)

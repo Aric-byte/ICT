@@ -1,12 +1,12 @@
 package com.cloudlabcopilot.common.trace;
 
-import com.cloudlabcopilot.common.constant.AppConstants;
 import org.slf4j.MDC;
+
+import com.cloudlabcopilot.common.constant.AppConstants;
 
 public final class TraceIdContext {
 
-    private TraceIdContext() {
-    }
+    private TraceIdContext() {}
 
     public static void set(String traceId) {
         MDC.put(AppConstants.TRACE_ID_MDC_KEY, traceId);

@@ -4,12 +4,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 public record DangerRule(
-        String id,
-        String category,
-        String riskLevel,
-        Pattern pattern,
-        String description,
-        String safeAlternative) {
+        String id, String category, String riskLevel, Pattern pattern, String description, String safeAlternative) {
 
     public static List<DangerRule> defaultRules() {
         return List.of(
@@ -66,7 +61,8 @@ public record DangerRule(
                         "R008",
                         "JAVA_EXIT",
                         "HIGH",
-                        Pattern.compile("(?i)(System\\.exit|Runtime\\.getRuntime\\(\\)\\.exit|Runtime\\.getRuntime\\(\\)\\.halt)"),
+                        Pattern.compile(
+                                "(?i)(System\\.exit|Runtime\\.getRuntime\\(\\)\\.exit|Runtime\\.getRuntime\\(\\)\\.halt)"),
                         "JVM 进程强制终止",
                         "禁止在代码中随意终止 JVM 虚拟机，应抛出可捕获的业务异常或通过 Spring 容器上下文优雅关闭"),
                 new DangerRule(
@@ -75,7 +71,6 @@ public record DangerRule(
                         "MEDIUM",
                         Pattern.compile("(?i)(sun\\.misc\\.Unsafe|\\.setAccessible\\s*\\(\\s*true\\s*\\))"),
                         "绕过 JVM 安全访问限制或使用底层非受控内存",
-                        "遵循标准 Java 封装规范，优先使用受控的反射 API 或依赖注入机制")
-        );
+                        "遵循标准 Java 封装规范，优先使用受控的反射 API 或依赖注入机制"));
     }
 }

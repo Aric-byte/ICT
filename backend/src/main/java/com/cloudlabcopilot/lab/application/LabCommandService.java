@@ -1,6 +1,16 @@
 package com.cloudlabcopilot.lab.application;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.lab.domain.guard.LabContentGuard;
@@ -10,6 +20,7 @@ import com.cloudlabcopilot.lab.domain.model.LabStep;
 import com.cloudlabcopilot.lab.domain.model.Precondition;
 import com.cloudlabcopilot.lab.domain.model.TechStack;
 import com.cloudlabcopilot.lab.domain.model.VersionStatus;
+import com.cloudlabcopilot.lab.domain.port.LabUsageQueryPort;
 import com.cloudlabcopilot.lab.domain.validation.LabCodeValidator;
 import com.cloudlabcopilot.lab.domain.validation.PreconditionValidator;
 import com.cloudlabcopilot.lab.domain.validation.StepValidator;
@@ -21,15 +32,6 @@ import com.cloudlabcopilot.lab.infrastructure.mapper.LabDefinitionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabPreconditionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabStepMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabVersionMapper;
-import com.cloudlabcopilot.lab.domain.port.LabUsageQueryPort;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.time.OffsetDateTime;
-import java.util.List;
 
 @Service
 public class LabCommandService {
@@ -74,10 +76,9 @@ public class LabCommandService {
     @Transactional
     public void archiveVersion(String labCode, int versionNo, String operatorId) {
         LabDefinitionEntity existing = loadByCode(labCode);
-        LabVersionEntity version = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, existing.getId())
-                        .eq(LabVersionEntity::getVersionNo, versionNo));
+        LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, existing.getId())
+                .eq(LabVersionEntity::getVersionNo, versionNo));
         if (version == null) {
             throw new BusinessException(ErrorCode.VERSION_NOT_FOUND);
         }
@@ -100,7 +101,8 @@ public class LabCommandService {
             throw new BusinessException(ErrorCode.FIELD_REQUIRED, "techStack 不能为空");
         }
         if (input.getTechStack() == TechStack.OTHER
-                && (input.getCustomTechStack() == null || input.getCustomTechStack().isBlank())) {
+                && (input.getCustomTechStack() == null
+                        || input.getCustomTechStack().isBlank())) {
             throw new BusinessException(ErrorCode.FIELD_REQUIRED, "选择其他技术栈时必须填写自定义名称");
         }
         if (input.getDifficulty() == null) {
@@ -111,8 +113,7 @@ public class LabCommandService {
         }
         contentGuard.checkDefinition(input);
         Long count = definitionMapper.selectCount(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, input.getLabCode()));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, input.getLabCode()));
         if (count != null && count > 0) {
             throw new BusinessException(ErrorCode.LAB_CODE_CONFLICT);
         }
@@ -143,9 +144,11 @@ public class LabCommandService {
         }
         contentGuard.checkDefinition(input);
         existing.setName(input.getName());
-        existing.setTechStack(input.getTechStack() == null ? null : input.getTechStack().name());
+        existing.setTechStack(
+                input.getTechStack() == null ? null : input.getTechStack().name());
         existing.setCustomTechStack(input.getCustomTechStack());
-        existing.setDifficulty(input.getDifficulty() == null ? null : input.getDifficulty().name());
+        existing.setDifficulty(
+                input.getDifficulty() == null ? null : input.getDifficulty().name());
         existing.setObjective(input.getObjective());
         existing.setEstimatedMinutes(input.getEstimatedMinutes());
         existing.setTags(converter.writeJson(input.getTags()));
@@ -206,11 +209,10 @@ public class LabCommandService {
         }
         contentGuard.checkSteps(steps);
         contentGuard.checkPreconditions(preconditions);
-        LabVersionEntity maxVersion = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, existing.getId())
-                        .orderByDesc(LabVersionEntity::getVersionNo)
-                        .last("limit 1"));
+        LabVersionEntity maxVersion = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, existing.getId())
+                .orderByDesc(LabVersionEntity::getVersionNo)
+                .last("limit 1"));
         int nextNo = (maxVersion == null ? 0 : maxVersion.getVersionNo()) + 1;
         String hash = computeHash(steps, preconditions);
         LabVersionEntity version = converter.toVersionEntity(def, nextNo, hash, operatorId);
@@ -243,10 +245,9 @@ public class LabCommandService {
     @Transactional
     public void switchEffectiveVersion(String labCode, int versionNo, String operatorId) {
         LabDefinitionEntity existing = loadByCode(labCode);
-        LabVersionEntity version = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, existing.getId())
-                        .eq(LabVersionEntity::getVersionNo, versionNo));
+        LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, existing.getId())
+                .eq(LabVersionEntity::getVersionNo, versionNo));
         if (version == null) {
             throw new BusinessException(ErrorCode.VERSION_NOT_FOUND);
         }
@@ -270,8 +271,7 @@ public class LabCommandService {
 
     public LabDefinitionEntity loadByCode(String labCode) {
         LabDefinitionEntity entity = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (entity == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }

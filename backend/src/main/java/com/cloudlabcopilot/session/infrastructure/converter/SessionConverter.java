@@ -1,5 +1,7 @@
 package com.cloudlabcopilot.session.infrastructure.converter;
 
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.session.domain.model.BlockReasonCategory;
 import com.cloudlabcopilot.session.domain.model.EventType;
 import com.cloudlabcopilot.session.domain.model.ExecutionRecord;
@@ -11,7 +13,6 @@ import com.cloudlabcopilot.session.domain.model.StepProgress;
 import com.cloudlabcopilot.session.infrastructure.entity.ExecutionRecordEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.SessionEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.StepProgressEntity;
-import org.springframework.stereotype.Component;
 
 @Component
 public class SessionConverter {
@@ -55,7 +56,9 @@ public class SessionConverter {
         e.setTotalSteps(s.getTotalSteps());
         e.setBlockedFlag(s.isBlockedFlag());
         e.setBlockReasonCategory(
-                s.getBlockReasonCategory() == null ? null : s.getBlockReasonCategory().name());
+                s.getBlockReasonCategory() == null
+                        ? null
+                        : s.getBlockReasonCategory().name());
         e.setPauseReason(s.getPauseReason());
         e.setAbandonReason(s.getAbandonReason());
         e.setStartedAt(s.getStartedAt());

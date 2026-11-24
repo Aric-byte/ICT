@@ -1,10 +1,11 @@
 package com.cloudlabcopilot.retrieval.domain;
 
-import com.cloudlabcopilot.retrieval.domain.model.RetrievalIntent;
+import static org.assertj.core.api.Assertions.assertThat;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import com.cloudlabcopilot.retrieval.domain.model.RetrievalIntent;
 
 @DisplayName("检索意图抽取")
 class RetrievalIntentExtractorTest {

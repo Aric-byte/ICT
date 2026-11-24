@@ -1,6 +1,11 @@
 package com.cloudlabcopilot.lab.infrastructure.adapter;
 
+import java.util.List;
+
+import org.springframework.stereotype.Component;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.lab.domain.model.LabStep;
@@ -14,9 +19,6 @@ import com.cloudlabcopilot.lab.infrastructure.entity.LabVersionEntity;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabPreconditionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabStepMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabVersionMapper;
-import org.springframework.stereotype.Component;
-
-import java.util.List;
 
 @Component
 public class LabSnapshotQueryAdapter implements LabSnapshotQueryPort {
@@ -39,23 +41,22 @@ public class LabSnapshotQueryAdapter implements LabSnapshotQueryPort {
 
     @Override
     public LabSnapshot loadPublishedSnapshot(Long labId, int versionNo) {
-        LabVersionEntity version = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, labId)
-                        .eq(LabVersionEntity::getVersionNo, versionNo));
+        LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, labId)
+                .eq(LabVersionEntity::getVersionNo, versionNo));
         if (version == null) {
             throw new BusinessException(ErrorCode.VERSION_SNAPSHOT_UNAVAILABLE);
         }
-        List<LabStepEntity> stepEntities = stepMapper.selectList(
-                new LambdaQueryWrapper<LabStepEntity>()
-                        .eq(LabStepEntity::getVersionId, version.getId())
-                        .orderByAsc(LabStepEntity::getStepNo));
-        List<LabPreconditionEntity> preconditionEntities = preconditionMapper.selectList(
-                new LambdaQueryWrapper<LabPreconditionEntity>()
+        List<LabStepEntity> stepEntities = stepMapper.selectList(new LambdaQueryWrapper<LabStepEntity>()
+                .eq(LabStepEntity::getVersionId, version.getId())
+                .orderByAsc(LabStepEntity::getStepNo));
+        List<LabPreconditionEntity> preconditionEntities =
+                preconditionMapper.selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
                         .eq(LabPreconditionEntity::getVersionId, version.getId())
                         .orderByAsc(LabPreconditionEntity::getSortNo));
         List<LabStep> steps = stepEntities.stream().map(converter::toDomain).toList();
-        List<Precondition> preconditions = preconditionEntities.stream().map(converter::toDomain).toList();
+        List<Precondition> preconditions =
+                preconditionEntities.stream().map(converter::toDomain).toList();
         return new LabSnapshot(
                 version.getLabId(),
                 version.getId(),

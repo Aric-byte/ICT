@@ -1,20 +1,17 @@
 package com.cloudlabcopilot.common.security;
 
-import org.springframework.stereotype.Component;
-
 import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Component;
 
 @Component
 public class SensitiveContentDetector {
 
-    private static final Pattern PRIVATE_KEY =
-            Pattern.compile("-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----");
+    private static final Pattern PRIVATE_KEY = Pattern.compile("-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----");
     private static final Pattern CONNECTION_STRING =
             Pattern.compile("(?i)[a-z][a-z0-9+.-]*://[^:/\\s]+:[^@\\s]+@[^\\s]+");
-    private static final Pattern PERSONAL_ID =
-            Pattern.compile("(\\b\\d{17}[0-9Xx]\\b)|(\\b1[3-9]\\d{9}\\b)");
-    private static final Pattern PASSWORD =
-            Pattern.compile("(?i)(password|passwd|pwd)\\s*[=:]\\s*\\S+");
+    private static final Pattern PERSONAL_ID = Pattern.compile("(\\b\\d{17}[0-9Xx]\\b)|(\\b1[3-9]\\d{9}\\b)");
+    private static final Pattern PASSWORD = Pattern.compile("(?i)(password|passwd|pwd)\\s*[=:]\\s*\\S+");
     private static final Pattern CLOUD_CREDENTIAL =
             Pattern.compile("(?i)(AK|SK|access[-_]?key|secret[-_]?key|Bearer\\s+\\S+|token\\s*=\\s*\\S{8,})");
     private static final Pattern SENSITIVE_KEY =

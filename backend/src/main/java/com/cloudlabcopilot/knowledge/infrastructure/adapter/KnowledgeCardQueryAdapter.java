@@ -1,16 +1,18 @@
 package com.cloudlabcopilot.knowledge.infrastructure.adapter;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
-import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
-import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
-import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
-import org.springframework.stereotype.Component;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+
+import org.springframework.stereotype.Component;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
+import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
+import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
+import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
 
 @Component
 public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
@@ -28,11 +30,10 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
         if (cardId == null) {
             return Optional.empty();
         }
-        KnowledgeCardEntity entity = cardMapper.selectOne(
-                new LambdaQueryWrapper<KnowledgeCardEntity>()
-                        .eq(KnowledgeCardEntity::getId, cardId)
-                        .eq(KnowledgeCardEntity::getStatus, "PUBLISHED")
-                        .eq(KnowledgeCardEntity::getReviewStatus, "APPROVED"));
+        KnowledgeCardEntity entity = cardMapper.selectOne(new LambdaQueryWrapper<KnowledgeCardEntity>()
+                .eq(KnowledgeCardEntity::getId, cardId)
+                .eq(KnowledgeCardEntity::getStatus, "PUBLISHED")
+                .eq(KnowledgeCardEntity::getReviewStatus, "APPROVED"));
         return entity == null ? Optional.empty() : Optional.of(toSnapshot(entity));
     }
 
@@ -41,11 +42,10 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
         if (ids == null || ids.isEmpty()) {
             return new ArrayList<>();
         }
-        List<KnowledgeCardEntity> entities = cardMapper.selectList(
-                new LambdaQueryWrapper<KnowledgeCardEntity>()
-                        .in(KnowledgeCardEntity::getId, ids)
-                        .eq(KnowledgeCardEntity::getStatus, "PUBLISHED")
-                        .eq(KnowledgeCardEntity::getReviewStatus, "APPROVED"));
+        List<KnowledgeCardEntity> entities = cardMapper.selectList(new LambdaQueryWrapper<KnowledgeCardEntity>()
+                .in(KnowledgeCardEntity::getId, ids)
+                .eq(KnowledgeCardEntity::getStatus, "PUBLISHED")
+                .eq(KnowledgeCardEntity::getReviewStatus, "APPROVED"));
         return entities.stream().map(this::toSnapshot).toList();
     }
 

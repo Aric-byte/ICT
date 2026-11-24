@@ -1,7 +1,15 @@
 package com.cloudlabcopilot.session.application;
 
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
 import com.cloudlabcopilot.common.response.ErrorCode;
@@ -9,17 +17,15 @@ import com.cloudlabcopilot.lab.domain.port.LabSnapshot;
 import com.cloudlabcopilot.lab.domain.port.LabSnapshotQueryPort;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.AbandonRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.ContextView;
-import com.cloudlabcopilot.session.api.dto.SessionDtos.SessionView;
-import com.cloudlabcopilot.session.api.dto.SessionDtos.StartSessionRequest;
-import com.cloudlabcopilot.session.api.dto.SessionDtos.TextSubmitRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.EnvironmentItemView;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.EnvironmentRegisterRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.SessionListItemView;
+import com.cloudlabcopilot.session.api.dto.SessionDtos.SessionView;
+import com.cloudlabcopilot.session.api.dto.SessionDtos.StartSessionRequest;
+import com.cloudlabcopilot.session.api.dto.SessionDtos.TextSubmitRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.TimelineItemView;
 import com.cloudlabcopilot.session.domain.model.BlockReasonCategory;
-import com.cloudlabcopilot.session.domain.model.EnvironmentItem;
 import com.cloudlabcopilot.session.domain.model.EventType;
-import com.cloudlabcopilot.session.domain.model.ExecutionRecord;
 import com.cloudlabcopilot.session.domain.model.ExecutionSession;
 import com.cloudlabcopilot.session.domain.model.RecordResult;
 import com.cloudlabcopilot.session.domain.model.RecordSource;
@@ -30,18 +36,11 @@ import com.cloudlabcopilot.session.infrastructure.entity.EnvironmentItemEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.ExecutionRecordEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.SessionEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.StepProgressEntity;
-import com.cloudlabcopilot.session.infrastructure.entity.StateSnapshotEntity;
 import com.cloudlabcopilot.session.infrastructure.mapper.EnvironmentItemMapper;
 import com.cloudlabcopilot.session.infrastructure.mapper.ExecutionRecordMapper;
 import com.cloudlabcopilot.session.infrastructure.mapper.SessionMapper;
-import com.cloudlabcopilot.session.infrastructure.mapper.StepProgressMapper;
 import com.cloudlabcopilot.session.infrastructure.mapper.StateSnapshotMapper;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Duration;
-import java.time.OffsetDateTime;
-import java.util.List;
+import com.cloudlabcopilot.session.infrastructure.mapper.StepProgressMapper;
 
 @Service
 public class SessionAppService {
@@ -112,8 +111,15 @@ public class SessionAppService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         sessionMapper.insert(entity);
-        appendRecord(sessionId, EventType.SESSION_STARTED, operatorId, RecordSource.STUDENT, 1,
-                "会话开始", null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.SESSION_STARTED,
+                operatorId,
+                RecordSource.STUDENT,
+                1,
+                "会话开始",
+                null,
+                RecordResult.SUCCESS);
         return toView(session, false);
     }
 
@@ -149,8 +155,15 @@ public class SessionAppService {
         p.setCompletedAt(OffsetDateTime.now());
         p.setCompletedBy(operatorId);
         stepProgressMapper.insert(p);
-        appendRecord(sessionId, EventType.STEP_COMPLETED, operatorId, RecordSource.STUDENT, expectStepNo,
-                "完成步骤 " + expectStepNo, null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.STEP_COMPLETED,
+                operatorId,
+                RecordSource.STUDENT,
+                expectStepNo,
+                "完成步骤 " + expectStepNo,
+                null,
+                RecordResult.SUCCESS);
         if (isLastStep) {
             SessionEntity entity = sessionMapper.selectById(sessionId);
             entity.setStatus(SessionStatus.COMPLETED.name());
@@ -158,8 +171,15 @@ public class SessionAppService {
             entity.setLastActiveAt(OffsetDateTime.now());
             entity.setUpdatedAt(OffsetDateTime.now());
             sessionMapper.updateById(entity);
-            appendRecord(sessionId, EventType.SESSION_COMPLETED, "SYSTEM", RecordSource.SYSTEM,
-                    session.getTotalSteps(), "会话完成", null, RecordResult.SUCCESS);
+            appendRecord(
+                    sessionId,
+                    EventType.SESSION_COMPLETED,
+                    "SYSTEM",
+                    RecordSource.SYSTEM,
+                    session.getTotalSteps(),
+                    "会话完成",
+                    null,
+                    RecordResult.SUCCESS);
         }
         return toView(loadOwned(sessionId, operatorId), false);
     }
@@ -181,8 +201,15 @@ public class SessionAppService {
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.STEP_ROLLED_BACK, operatorId, RecordSource.STUDENT,
-                expectStepNo, "回退步骤 " + expectStepNo, null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.STEP_ROLLED_BACK,
+                operatorId,
+                RecordSource.STUDENT,
+                expectStepNo,
+                "回退步骤 " + expectStepNo,
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -191,8 +218,15 @@ public class SessionAppService {
         ExecutionSession session = loadOwned(sessionId, operatorId);
         stateMachine.resolve(session.getStatus(), EventType.PAUSED);
         if (session.isBlockedFlag()) {
-            appendRecord(sessionId, EventType.UNBLOCKED, "SYSTEM", RecordSource.SYSTEM,
-                    session.getCurrentStepNo(), "暂停时自动解除阻塞", null, RecordResult.SUCCESS);
+            appendRecord(
+                    sessionId,
+                    EventType.UNBLOCKED,
+                    "SYSTEM",
+                    RecordSource.SYSTEM,
+                    session.getCurrentStepNo(),
+                    "暂停时自动解除阻塞",
+                    null,
+                    RecordResult.SUCCESS);
         }
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setStatus(SessionStatus.PAUSED.name());
@@ -201,8 +235,15 @@ public class SessionAppService {
         entity.setPauseReason(reason);
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.PAUSED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "会话暂停", null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.PAUSED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "会话暂停",
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -216,8 +257,15 @@ public class SessionAppService {
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.RESUMED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "会话恢复", null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.RESUMED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "会话恢复",
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -234,8 +282,15 @@ public class SessionAppService {
         entity.setEndedAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.SESSION_ABANDONED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "会话放弃", null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.SESSION_ABANDONED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "会话放弃",
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -248,9 +303,15 @@ public class SessionAppService {
         if (req.text().length() > MAX_TEXT_LENGTH) {
             throw new BusinessException(ErrorCode.TEXT_TOO_LONG);
         }
-        appendRecord(sessionId, EventType.TEXT_SUBMITTED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), req.summary() == null ? "文本提交" : req.summary(),
-                req.text(), RecordResult.UNKNOWN);
+        appendRecord(
+                sessionId,
+                EventType.TEXT_SUBMITTED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                req.summary() == null ? "文本提交" : req.summary(),
+                req.text(),
+                RecordResult.UNKNOWN);
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
@@ -265,42 +326,62 @@ public class SessionAppService {
     @Transactional(readOnly = true)
     public List<TimelineItemView> getTimeline(String sessionId, String operatorId) {
         loadOwned(sessionId, operatorId);
-        List<ExecutionRecordEntity> records = executionRecordMapper.selectList(
-                new LambdaQueryWrapper<ExecutionRecordEntity>()
+        List<ExecutionRecordEntity> records =
+                executionRecordMapper.selectList(new LambdaQueryWrapper<ExecutionRecordEntity>()
                         .eq(ExecutionRecordEntity::getSessionId, sessionId)
                         .orderByAsc(ExecutionRecordEntity::getOccurredAt)
                         .orderByAsc(ExecutionRecordEntity::getId));
-        return records.stream().map(r -> new TimelineItemView(
-                r.getRecordId(), r.getEventType(),
-                r.getOccurredAt() == null ? null : r.getOccurredAt().toString(),
-                r.getSummary(), r.getStepNo(), r.getResult())).toList();
+        return records.stream()
+                .map(r -> new TimelineItemView(
+                        r.getRecordId(),
+                        r.getEventType(),
+                        r.getOccurredAt() == null ? null : r.getOccurredAt().toString(),
+                        r.getSummary(),
+                        r.getStepNo(),
+                        r.getResult()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public ContextView getContext(String sessionId, String operatorId) {
         ExecutionSession session = loadOwned(sessionId, operatorId);
-        LabSnapshot snapshot = labSnapshotQueryPort.loadPublishedSnapshot(
-                session.getLabId(), session.getVersionNo());
-        List<Integer> completed = stepProgressMapper.selectList(
-                new LambdaQueryWrapper<StepProgressEntity>()
+        LabSnapshot snapshot = labSnapshotQueryPort.loadPublishedSnapshot(session.getLabId(), session.getVersionNo());
+        List<Integer> completed = stepProgressMapper
+                .selectList(new LambdaQueryWrapper<StepProgressEntity>()
                         .eq(StepProgressEntity::getSessionId, sessionId)
                         .orderByAsc(StepProgressEntity::getStepNo))
-                .stream().map(StepProgressEntity::getStepNo).distinct().toList();
-        List<ExecutionRecordEntity> recent = executionRecordMapper.selectList(
-                new LambdaQueryWrapper<ExecutionRecordEntity>()
+                .stream()
+                .map(StepProgressEntity::getStepNo)
+                .distinct()
+                .toList();
+        List<ExecutionRecordEntity> recent =
+                executionRecordMapper.selectList(new LambdaQueryWrapper<ExecutionRecordEntity>()
                         .eq(ExecutionRecordEntity::getSessionId, sessionId)
                         .orderByDesc(ExecutionRecordEntity::getOccurredAt)
                         .orderByDesc(ExecutionRecordEntity::getId)
                         .last("limit 20"));
-        List<TimelineItemView> recentView = recent.stream().map(r -> new TimelineItemView(
-                r.getRecordId(), r.getEventType(),
-                r.getOccurredAt() == null ? null : r.getOccurredAt().toString(),
-                r.getSummary(), r.getStepNo(), r.getResult())).toList();
+        List<TimelineItemView> recentView = recent.stream()
+                .map(r -> new TimelineItemView(
+                        r.getRecordId(),
+                        r.getEventType(),
+                        r.getOccurredAt() == null ? null : r.getOccurredAt().toString(),
+                        r.getSummary(),
+                        r.getStepNo(),
+                        r.getResult()))
+                .toList();
         return new ContextView(
-                session.getSessionId(), session.getLabId(), session.getVersionNo(),
-                snapshot.objective(), session.getCurrentStepNo(), session.getTotalSteps(),
-                completed, recentView, resolveLabel(session), session.isBlockedFlag(),
-                isOverdue(session), true);
+                session.getSessionId(),
+                session.getLabId(),
+                session.getVersionNo(),
+                snapshot.objective(),
+                session.getCurrentStepNo(),
+                session.getTotalSteps(),
+                completed,
+                recentView,
+                resolveLabel(session),
+                session.isBlockedFlag(),
+                isOverdue(session),
+                true);
     }
 
     @Transactional
@@ -321,8 +402,15 @@ public class SessionAppService {
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.BLOCKED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "会话阻塞: " + reason.name(), null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.BLOCKED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "会话阻塞: " + reason.name(),
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -338,8 +426,15 @@ public class SessionAppService {
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
         sessionMapper.updateById(entity);
-        appendRecord(sessionId, EventType.UNBLOCKED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "阻塞已解除", null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.UNBLOCKED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "阻塞已解除",
+                null,
+                RecordResult.SUCCESS);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -353,15 +448,13 @@ public class SessionAppService {
         if (envKey == null || envKey.isBlank() || envKey.length() > 64) {
             throw new BusinessException(ErrorCode.ENV_KEY_INVALID);
         }
-        EnvironmentItemEntity item = environmentItemMapper.selectOne(
-                new LambdaQueryWrapper<EnvironmentItemEntity>()
-                        .eq(EnvironmentItemEntity::getSessionId, sessionId)
-                        .eq(EnvironmentItemEntity::getEnvKey, envKey));
+        EnvironmentItemEntity item = environmentItemMapper.selectOne(new LambdaQueryWrapper<EnvironmentItemEntity>()
+                .eq(EnvironmentItemEntity::getSessionId, sessionId)
+                .eq(EnvironmentItemEntity::getEnvKey, envKey));
         OffsetDateTime now = OffsetDateTime.now();
         if (item == null) {
             long count = environmentItemMapper.selectCount(
-                    new LambdaQueryWrapper<EnvironmentItemEntity>()
-                            .eq(EnvironmentItemEntity::getSessionId, sessionId));
+                    new LambdaQueryWrapper<EnvironmentItemEntity>().eq(EnvironmentItemEntity::getSessionId, sessionId));
             if (count >= 20) {
                 throw new BusinessException(ErrorCode.ENV_ITEM_LIMIT_REACHED);
             }
@@ -374,15 +467,23 @@ public class SessionAppService {
             item.setRowVersion(0);
             environmentItemMapper.insert(item);
         } else {
-            environmentItemMapper.update(null,
+            environmentItemMapper.update(
+                    null,
                     new LambdaUpdateWrapper<EnvironmentItemEntity>()
                             .eq(EnvironmentItemEntity::getSessionId, sessionId)
                             .eq(EnvironmentItemEntity::getEnvKey, envKey)
                             .set(EnvironmentItemEntity::getEnvValue, req.value())
                             .set(EnvironmentItemEntity::getUpdatedAt, now));
         }
-        appendRecord(sessionId, EventType.ENVIRONMENT_REGISTERED, operatorId, RecordSource.STUDENT,
-                session.getCurrentStepNo(), "登记环境信息: " + envKey, null, RecordResult.SUCCESS);
+        appendRecord(
+                sessionId,
+                EventType.ENVIRONMENT_REGISTERED,
+                operatorId,
+                RecordSource.STUDENT,
+                session.getCurrentStepNo(),
+                "登记环境信息: " + envKey,
+                null,
+                RecordResult.SUCCESS);
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setLastActiveAt(now);
         entity.setUpdatedAt(now);
@@ -392,12 +493,14 @@ public class SessionAppService {
     @Transactional(readOnly = true)
     public List<EnvironmentItemView> listEnvironment(String sessionId, String operatorId) {
         loadOwned(sessionId, operatorId);
-        return environmentItemMapper.selectList(
-                new LambdaQueryWrapper<EnvironmentItemEntity>()
+        return environmentItemMapper
+                .selectList(new LambdaQueryWrapper<EnvironmentItemEntity>()
                         .eq(EnvironmentItemEntity::getSessionId, sessionId)
                         .orderByAsc(EnvironmentItemEntity::getCapturedAt))
-                .stream().map(e -> new EnvironmentItemView(
-                        e.getEnvKey(), e.getEnvValue(),
+                .stream()
+                .map(e -> new EnvironmentItemView(
+                        e.getEnvKey(),
+                        e.getEnvValue(),
                         e.getCapturedAt() == null ? null : e.getCapturedAt().toString(),
                         e.getUpdatedAt() == null ? null : e.getUpdatedAt().toString()))
                 .toList();
@@ -405,13 +508,18 @@ public class SessionAppService {
 
     @Transactional(readOnly = true)
     public List<SessionListItemView> listForTeaching(String operatorId) {
-        return sessionMapper.selectList(
-                new LambdaQueryWrapper<SessionEntity>()
+        return sessionMapper
+                .selectList(new LambdaQueryWrapper<SessionEntity>()
                         .orderByDesc(SessionEntity::getStartedAt)
                         .last("limit 100"))
-                .stream().map(e -> new SessionListItemView(
-                        e.getSessionId(), e.getLabId(), e.getVersionNo(), e.getStatus(),
-                        e.getCurrentStepNo(), e.getTotalSteps(),
+                .stream()
+                .map(e -> new SessionListItemView(
+                        e.getSessionId(),
+                        e.getLabId(),
+                        e.getVersionNo(),
+                        e.getStatus(),
+                        e.getCurrentStepNo(),
+                        e.getTotalSteps(),
                         e.getStartedAt() == null ? null : e.getStartedAt().toString(),
                         e.getLastActiveAt() == null ? null : e.getLastActiveAt().toString()))
                 .toList();
@@ -428,8 +536,15 @@ public class SessionAppService {
         return converter.toDomain(entity);
     }
 
-    private void appendRecord(String sessionId, EventType type, String operatorId, RecordSource source,
-            Integer stepNo, String summary, String contentText, RecordResult result) {
+    private void appendRecord(
+            String sessionId,
+            EventType type,
+            String operatorId,
+            RecordSource source,
+            Integer stepNo,
+            String summary,
+            String contentText,
+            RecordResult result) {
         ExecutionRecordEntity e = new ExecutionRecordEntity();
         e.setRecordId(PublicIdGenerator.nextId());
         e.setSessionId(sessionId);
@@ -446,12 +561,11 @@ public class SessionAppService {
     }
 
     private int nextAttempt(String sessionId, int stepNo) {
-        StepProgressEntity max = stepProgressMapper.selectOne(
-                new LambdaQueryWrapper<StepProgressEntity>()
-                        .eq(StepProgressEntity::getSessionId, sessionId)
-                        .eq(StepProgressEntity::getStepNo, stepNo)
-                        .orderByDesc(StepProgressEntity::getAttemptNo)
-                        .last("limit 1"));
+        StepProgressEntity max = stepProgressMapper.selectOne(new LambdaQueryWrapper<StepProgressEntity>()
+                .eq(StepProgressEntity::getSessionId, sessionId)
+                .eq(StepProgressEntity::getStepNo, stepNo)
+                .orderByDesc(StepProgressEntity::getAttemptNo)
+                .last("limit 1"));
         return max == null ? 1 : max.getAttemptNo() + 1;
     }
 
@@ -479,11 +593,17 @@ public class SessionAppService {
 
     private SessionView toView(ExecutionSession s, boolean duplicated) {
         return new SessionView(
-                s.getSessionId(), s.getLabId(), s.getVersionNo(),
-                s.getStatus() == null ? null : s.getStatus().name(), resolveLabel(s),
-                s.getCurrentStepNo(), s.getTotalSteps(), s.isBlockedFlag(),
+                s.getSessionId(),
+                s.getLabId(),
+                s.getVersionNo(),
+                s.getStatus() == null ? null : s.getStatus().name(),
+                resolveLabel(s),
+                s.getCurrentStepNo(),
+                s.getTotalSteps(),
+                s.isBlockedFlag(),
                 s.getStartedAt() == null ? null : s.getStartedAt().toString(),
                 s.getLastActiveAt() == null ? null : s.getLastActiveAt().toString(),
-                isOverdue(s), duplicated);
+                isOverdue(s),
+                duplicated);
     }
 }

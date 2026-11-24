@@ -1,6 +1,13 @@
 package com.cloudlabcopilot.diagnosis.application;
 
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
 import com.cloudlabcopilot.common.response.ErrorCode;
@@ -8,11 +15,6 @@ import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisQuestionEnti
 import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisThreadEntity;
 import com.cloudlabcopilot.diagnosis.infrastructure.mapper.DiagnosisQuestionMapper;
 import com.cloudlabcopilot.diagnosis.infrastructure.mapper.DiagnosisThreadMapper;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.OffsetDateTime;
-import java.util.List;
 
 @Service
 public class QaThreadService {
@@ -71,10 +73,9 @@ public class QaThreadService {
     public List<DiagnosisQuestionEntity> history(String operatorId, int page, int pageSize) {
         int size = Math.max(1, Math.min(pageSize, 50));
         int offset = (Math.max(page, 1) - 1) * size;
-        return questionMapper.selectList(
-                new LambdaQueryWrapper<DiagnosisQuestionEntity>()
-                        .eq(DiagnosisQuestionEntity::getOperatorId, operatorId)
-                        .orderByDesc(DiagnosisQuestionEntity::getCreatedAt)
-                        .last("limit " + size + " offset " + offset));
+        return questionMapper.selectList(new LambdaQueryWrapper<DiagnosisQuestionEntity>()
+                .eq(DiagnosisQuestionEntity::getOperatorId, operatorId)
+                .orderByDesc(DiagnosisQuestionEntity::getCreatedAt)
+                .last("limit " + size + " offset " + offset));
     }
 }

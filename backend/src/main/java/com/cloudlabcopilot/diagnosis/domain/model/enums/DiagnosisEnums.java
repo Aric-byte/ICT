@@ -2,55 +2,83 @@ package com.cloudlabcopilot.diagnosis.domain.model.enums;
 
 public final class DiagnosisEnums {
 
-    private DiagnosisEnums() {
-    }
+    private DiagnosisEnums() {}
 
     public enum TechStack {
-        OPENGAUSS, MYSQL, MYBATIS, OTHER
+        OPENGAUSS,
+        MYSQL,
+        MYBATIS,
+        OTHER
     }
 
     public enum GenerationStatus {
-        NORMAL, KNOWLEDGE_FALLBACK, INSUFFICIENT_EVIDENCE, UNAVAILABLE, SAFETY_REJECTED
+        NORMAL,
+        KNOWLEDGE_FALLBACK,
+        INSUFFICIENT_EVIDENCE,
+        UNAVAILABLE,
+        SAFETY_REJECTED
     }
 
     public enum StreamState {
-        NOT_STREAMED, COMPLETED, ABORTED, FAILED
+        NOT_STREAMED,
+        COMPLETED,
+        ABORTED,
+        FAILED
     }
 
     public enum ContextCompleteness {
-        FULL, PARTIAL, NONE
+        FULL,
+        PARTIAL,
+        NONE
     }
 
     public enum ConfidenceLevel {
-        HIGH, MEDIUM, LOW
+        HIGH,
+        MEDIUM,
+        LOW
     }
 
     public enum RiskLevel {
-        LOW, MEDIUM, HIGH
+        LOW,
+        MEDIUM,
+        HIGH
     }
 
     public enum ProviderType {
-        MAAS, OPENAI_COMPATIBLE, NONE
+        MAAS,
+        OPENAI_COMPATIBLE,
+        NONE
     }
 
     public enum CitationSourceType {
-        KNOWLEDGE_CARD, LAB_STEP, CONTEXT_FACT
+        KNOWLEDGE_CARD,
+        LAB_STEP,
+        CONTEXT_FACT
     }
 
     public enum HitChannel {
-        KEYWORD, VECTOR, BOTH
+        KEYWORD,
+        VECTOR,
+        BOTH
     }
 
     public enum Applicability {
-        APPLICABLE, VERSION_MISMATCH, CROSS_STACK
+        APPLICABLE,
+        VERSION_MISMATCH,
+        CROSS_STACK
     }
 
     public enum ThreadStatus {
-        OPEN, CLOSED, EXPIRED
+        OPEN,
+        CLOSED,
+        EXPIRED
     }
 
     public enum StreamSection {
-        RESTATE, EXPLANATION, CAUSES, NEXT_STEP
+        RESTATE,
+        EXPLANATION,
+        CAUSES,
+        NEXT_STEP
     }
 
     public enum DegradeReasonCode {

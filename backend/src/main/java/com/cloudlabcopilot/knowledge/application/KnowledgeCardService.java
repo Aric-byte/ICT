@@ -1,8 +1,15 @@
 package com.cloudlabcopilot.knowledge.application;
 
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.CardView;
@@ -16,11 +23,6 @@ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardErrorPat
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardCauseMapper;
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardErrorPatternMapper;
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.OffsetDateTime;
-import java.util.List;
 
 @Service
 public class KnowledgeCardService {
@@ -91,9 +93,8 @@ public class KnowledgeCardService {
             wrapper.eq(KnowledgeCardEntity::getStatus, status);
         }
         if (keyword != null && !keyword.isBlank()) {
-            wrapper.and(w -> w.like(KnowledgeCardEntity::getTitle, keyword)
-                    .or()
-                    .like(KnowledgeCardEntity::getSymptom, keyword));
+            wrapper.and(w ->
+                    w.like(KnowledgeCardEntity::getTitle, keyword).or().like(KnowledgeCardEntity::getSymptom, keyword));
         }
         wrapper.orderByDesc(KnowledgeCardEntity::getUpdatedAt);
         IPage<KnowledgeCardEntity> result = cardMapper.selectPage(new Page<>(page, pageSize), wrapper);
@@ -103,12 +104,12 @@ public class KnowledgeCardService {
 
     private KnowledgeCard loadCard(Long id) {
         KnowledgeCardEntity entity = cardMapper.selectById(id);
-        List<KnowledgeCardErrorPatternEntity> patterns = patternMapper.selectList(
-                new LambdaQueryWrapper<KnowledgeCardErrorPatternEntity>()
+        List<KnowledgeCardErrorPatternEntity> patterns =
+                patternMapper.selectList(new LambdaQueryWrapper<KnowledgeCardErrorPatternEntity>()
                         .eq(KnowledgeCardErrorPatternEntity::getCardId, id)
                         .orderByAsc(KnowledgeCardErrorPatternEntity::getSortNo));
-        List<KnowledgeCardCauseEntity> causes = causeMapper.selectList(
-                new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
+        List<KnowledgeCardCauseEntity> causes =
+                causeMapper.selectList(new LambdaQueryWrapper<KnowledgeCardCauseEntity>()
                         .eq(KnowledgeCardCauseEntity::getCardId, id)
                         .orderByAsc(KnowledgeCardCauseEntity::getSortNo));
         return converter.toDomain(entity, patterns, causes);

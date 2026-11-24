@@ -1,14 +1,15 @@
 package com.cloudlabcopilot.lab.domain.validation;
 
-import com.cloudlabcopilot.common.exception.BusinessException;
-import com.cloudlabcopilot.lab.domain.model.LabStep;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.cloudlabcopilot.common.exception.BusinessException;
+import com.cloudlabcopilot.lab.domain.model.LabStep;
 
 @DisplayName("步骤校验器测试")
 class StepValidatorTest {
@@ -18,22 +19,19 @@ class StepValidatorTest {
     @Test
     @DisplayName("连续步骤通过校验")
     void validStepsPass() {
-        assertThatCode(() -> validator.validate(List.of(step(1), step(2))))
-                .doesNotThrowAnyException();
+        assertThatCode(() -> validator.validate(List.of(step(1), step(2)))).doesNotThrowAnyException();
     }
 
     @Test
     @DisplayName("空步骤被拒绝")
     void emptyStepsRejected() {
-        assertThatThrownBy(() -> validator.validate(List.of()))
-                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> validator.validate(List.of())).isInstanceOf(BusinessException.class);
     }
 
     @Test
     @DisplayName("序号不连续被拒绝")
     void nonContinuousSeqRejected() {
-        assertThatThrownBy(() -> validator.validate(List.of(step(1), step(3))))
-                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(step(1), step(3)))).isInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -45,8 +43,7 @@ class StepValidatorTest {
                 .instruction("i")
                 .completionCriteria("")
                 .build();
-        assertThatThrownBy(() -> validator.validate(List.of(invalid)))
-                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(invalid))).isInstanceOf(BusinessException.class);
     }
 
     private LabStep step(int no) {

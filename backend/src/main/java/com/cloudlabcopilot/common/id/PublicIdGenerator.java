@@ -7,8 +7,7 @@ public final class PublicIdGenerator {
     private static final char[] CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ".toCharArray();
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private PublicIdGenerator() {
-    }
+    private PublicIdGenerator() {}
 
     public static String nextId() {
         long timestamp = System.currentTimeMillis();

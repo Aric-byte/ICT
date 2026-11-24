@@ -1,12 +1,13 @@
 package com.cloudlabcopilot.retrieval.application;
 
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
 import com.cloudlabcopilot.retrieval.domain.RetrievalIntentExtractor;
 import com.cloudlabcopilot.retrieval.domain.model.RetrievalIntent;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
 
 @Service
 public class RetrievalService {

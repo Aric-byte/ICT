@@ -1,8 +1,20 @@
 package com.cloudlabcopilot.lab.application;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.LabDetailView;
@@ -27,16 +39,6 @@ import com.cloudlabcopilot.lab.infrastructure.mapper.LabDefinitionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabPreconditionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabStepMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabVersionMapper;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.TreeSet;
 
 @Service
 @Transactional(readOnly = true)
@@ -77,35 +79,38 @@ public class LabQueryService {
         }
         wrapper.orderByDesc(LabDefinitionEntity::getUpdatedAt).orderByDesc(LabDefinitionEntity::getId);
         IPage<LabDefinitionEntity> result = definitionMapper.selectPage(new Page<>(page, size), wrapper);
-        List<LabSummaryView> items = result.getRecords().stream().map(this::toSummary).toList();
+        List<LabSummaryView> items =
+                result.getRecords().stream().map(this::toSummary).toList();
         return new PagedLabView(items, result.getTotal(), page, size);
     }
 
     public LabDetailView getStudentDetail(String labCode) {
-        LabDefinitionEntity entity = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode)
-                        .eq(LabDefinitionEntity::getStatus, LabStatus.PUBLISHED.name()));
+        LabDefinitionEntity entity = definitionMapper.selectOne(new LambdaQueryWrapper<LabDefinitionEntity>()
+                .eq(LabDefinitionEntity::getLabCode, labCode)
+                .eq(LabDefinitionEntity::getStatus, LabStatus.PUBLISHED.name()));
         if (entity == null || entity.getEffectiveVersionNo() == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
-        LabVersionEntity version = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, entity.getId())
-                        .eq(LabVersionEntity::getVersionNo, entity.getEffectiveVersionNo()));
+        LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, entity.getId())
+                .eq(LabVersionEntity::getVersionNo, entity.getEffectiveVersionNo()));
         if (version == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
-        List<StepView> steps = stepMapper.selectList(
-                new LambdaQueryWrapper<LabStepEntity>()
+        List<StepView> steps = stepMapper
+                .selectList(new LambdaQueryWrapper<LabStepEntity>()
                         .eq(LabStepEntity::getVersionId, version.getId())
                         .orderByAsc(LabStepEntity::getStepNo))
-                .stream().map(this::toStepView).toList();
-        List<PreconditionView> preconditions = preconditionMapper.selectList(
-                new LambdaQueryWrapper<LabPreconditionEntity>()
+                .stream()
+                .map(this::toStepView)
+                .toList();
+        List<PreconditionView> preconditions = preconditionMapper
+                .selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
                         .eq(LabPreconditionEntity::getVersionId, version.getId())
                         .orderByAsc(LabPreconditionEntity::getSortNo))
-                .stream().map(this::toPreconditionView).toList();
+                .stream()
+                .map(this::toPreconditionView)
+                .toList();
         LabDefinition domain = converter.toDomain(entity);
         return new LabDetailView(
                 entity.getId(),
@@ -123,8 +128,7 @@ public class LabQueryService {
 
     public StartEligibilityView checkEligibility(String labCode) {
         LabDefinitionEntity entity = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (entity == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
@@ -138,16 +142,17 @@ public class LabQueryService {
         List<PreconditionView> preconditions = new ArrayList<>();
         Integer versionNo = entity.getEffectiveVersionNo();
         if (versionNo != null) {
-            LabVersionEntity version = versionMapper.selectOne(
-                    new LambdaQueryWrapper<LabVersionEntity>()
-                            .eq(LabVersionEntity::getLabId, entity.getId())
-                            .eq(LabVersionEntity::getVersionNo, versionNo));
+            LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                    .eq(LabVersionEntity::getLabId, entity.getId())
+                    .eq(LabVersionEntity::getVersionNo, versionNo));
             if (version != null) {
-                preconditions = preconditionMapper.selectList(
-                        new LambdaQueryWrapper<LabPreconditionEntity>()
+                preconditions = preconditionMapper
+                        .selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
                                 .eq(LabPreconditionEntity::getVersionId, version.getId())
                                 .orderByAsc(LabPreconditionEntity::getSortNo))
-                        .stream().map(this::toPreconditionView).toList();
+                        .stream()
+                        .map(this::toPreconditionView)
+                        .toList();
             }
         }
         return new StartEligibilityView(
@@ -161,86 +166,95 @@ public class LabQueryService {
         }
         wrapper.orderByDesc(LabDefinitionEntity::getUpdatedAt).orderByDesc(LabDefinitionEntity::getId);
         IPage<LabDefinitionEntity> result = definitionMapper.selectPage(new Page<>(page, size), wrapper);
-        List<LabSummaryView> items = result.getRecords().stream().map(this::toSummary).toList();
+        List<LabSummaryView> items =
+                result.getRecords().stream().map(this::toSummary).toList();
         return new PagedLabView(items, result.getTotal(), page, size);
     }
 
     public List<VersionView> listVersions(String labCode) {
         LabDefinitionEntity def = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (def == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
-        List<LabVersionEntity> versions = versionMapper.selectList(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, def.getId())
-                        .orderByDesc(LabVersionEntity::getVersionNo));
-        return versions.stream().map(v -> new VersionView(
-                v.getVersionNo(), v.getStatus(), v.getSnapshotHash(),
-                v.getPublishedAt() == null ? null : v.getPublishedAt().toString(),
-                v.getPublishedBy(), v.getChangeNote())).toList();
+        List<LabVersionEntity> versions = versionMapper.selectList(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, def.getId())
+                .orderByDesc(LabVersionEntity::getVersionNo));
+        return versions.stream()
+                .map(v -> new VersionView(
+                        v.getVersionNo(),
+                        v.getStatus(),
+                        v.getSnapshotHash(),
+                        v.getPublishedAt() == null ? null : v.getPublishedAt().toString(),
+                        v.getPublishedBy(),
+                        v.getChangeNote()))
+                .toList();
     }
 
     public LabDetailView getVersionDetail(String labCode, int versionNo) {
         LabDefinitionEntity def = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (def == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
-        LabVersionEntity version = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, def.getId())
-                        .eq(LabVersionEntity::getVersionNo, versionNo));
+        LabVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, def.getId())
+                .eq(LabVersionEntity::getVersionNo, versionNo));
         if (version == null) {
             throw new BusinessException(ErrorCode.VERSION_NOT_FOUND);
         }
-        List<StepView> steps = stepMapper.selectList(
-                new LambdaQueryWrapper<LabStepEntity>()
+        List<StepView> steps = stepMapper
+                .selectList(new LambdaQueryWrapper<LabStepEntity>()
                         .eq(LabStepEntity::getVersionId, version.getId())
                         .orderByAsc(LabStepEntity::getStepNo))
-                .stream().map(this::toStepView).toList();
-        List<PreconditionView> preconditions = preconditionMapper.selectList(
-                new LambdaQueryWrapper<LabPreconditionEntity>()
+                .stream()
+                .map(this::toStepView)
+                .toList();
+        List<PreconditionView> preconditions = preconditionMapper
+                .selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
                         .eq(LabPreconditionEntity::getVersionId, version.getId())
                         .orderByAsc(LabPreconditionEntity::getSortNo))
-                .stream().map(this::toPreconditionView).toList();
+                .stream()
+                .map(this::toPreconditionView)
+                .toList();
         LabDefinition domain = converter.toDomain(def);
         return new LabDetailView(
-                def.getId(), def.getLabCode(), version.getName(), version.getTechStack(),
-                version.getDifficulty(), version.getObjective(), version.getEstimatedMinutes(),
-                domain.getTags(), versionNo, steps, preconditions);
+                def.getId(),
+                def.getLabCode(),
+                version.getName(),
+                version.getTechStack(),
+                version.getDifficulty(),
+                version.getObjective(),
+                version.getEstimatedMinutes(),
+                domain.getTags(),
+                versionNo,
+                steps,
+                preconditions);
     }
 
     public VersionDiffView diffVersions(String labCode, int fromVersion, int toVersion) {
         LabDefinitionEntity def = definitionMapper.selectOne(
-                new LambdaQueryWrapper<LabDefinitionEntity>()
-                        .eq(LabDefinitionEntity::getLabCode, labCode));
+                new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (def == null) {
             throw new BusinessException(ErrorCode.LAB_NOT_FOUND);
         }
-        LabVersionEntity v1 = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, def.getId())
-                        .eq(LabVersionEntity::getVersionNo, fromVersion));
-        LabVersionEntity v2 = versionMapper.selectOne(
-                new LambdaQueryWrapper<LabVersionEntity>()
-                        .eq(LabVersionEntity::getLabId, def.getId())
-                        .eq(LabVersionEntity::getVersionNo, toVersion));
+        LabVersionEntity v1 = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, def.getId())
+                .eq(LabVersionEntity::getVersionNo, fromVersion));
+        LabVersionEntity v2 = versionMapper.selectOne(new LambdaQueryWrapper<LabVersionEntity>()
+                .eq(LabVersionEntity::getLabId, def.getId())
+                .eq(LabVersionEntity::getVersionNo, toVersion));
         if (v1 == null || v2 == null) {
             throw new BusinessException(ErrorCode.VERSION_NOT_FOUND);
         }
         Map<Integer, LabStepEntity> m1 = new HashMap<>();
         for (LabStepEntity s : stepMapper.selectList(
-                new LambdaQueryWrapper<LabStepEntity>()
-                        .eq(LabStepEntity::getVersionId, v1.getId()))) {
+                new LambdaQueryWrapper<LabStepEntity>().eq(LabStepEntity::getVersionId, v1.getId()))) {
             m1.put(s.getStepNo(), s);
         }
         Map<Integer, LabStepEntity> m2 = new HashMap<>();
         for (LabStepEntity s : stepMapper.selectList(
-                new LambdaQueryWrapper<LabStepEntity>()
-                        .eq(LabStepEntity::getVersionId, v2.getId()))) {
+                new LambdaQueryWrapper<LabStepEntity>().eq(LabStepEntity::getVersionId, v2.getId()))) {
             m2.put(s.getStepNo(), s);
         }
         Set<Integer> allNo = new TreeSet<>();
@@ -262,18 +276,14 @@ public class LabQueryService {
             }
         }
         List<String> preDiffs = new ArrayList<>();
-        List<LabPreconditionEntity> p1 = preconditionMapper.selectList(
-                new LambdaQueryWrapper<LabPreconditionEntity>()
-                        .eq(LabPreconditionEntity::getVersionId, v1.getId())
-                        .orderByAsc(LabPreconditionEntity::getSortNo));
-        List<LabPreconditionEntity> p2 = preconditionMapper.selectList(
-                new LambdaQueryWrapper<LabPreconditionEntity>()
-                        .eq(LabPreconditionEntity::getVersionId, v2.getId())
-                        .orderByAsc(LabPreconditionEntity::getSortNo));
-        String joined1 = p1.stream().map(LabPreconditionEntity::getDescription)
-                .reduce("", (x, y) -> x + "|" + y);
-        String joined2 = p2.stream().map(LabPreconditionEntity::getDescription)
-                .reduce("", (x, y) -> x + "|" + y);
+        List<LabPreconditionEntity> p1 = preconditionMapper.selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
+                .eq(LabPreconditionEntity::getVersionId, v1.getId())
+                .orderByAsc(LabPreconditionEntity::getSortNo));
+        List<LabPreconditionEntity> p2 = preconditionMapper.selectList(new LambdaQueryWrapper<LabPreconditionEntity>()
+                .eq(LabPreconditionEntity::getVersionId, v2.getId())
+                .orderByAsc(LabPreconditionEntity::getSortNo));
+        String joined1 = p1.stream().map(LabPreconditionEntity::getDescription).reduce("", (x, y) -> x + "|" + y);
+        String joined2 = p2.stream().map(LabPreconditionEntity::getDescription).reduce("", (x, y) -> x + "|" + y);
         if (!joined1.equals(joined2)) {
             preDiffs.add("前置条件集合发生变化");
         }
@@ -295,12 +305,13 @@ public class LabQueryService {
 
     private StepView toStepView(LabStepEntity e) {
         LabStep step = converter.toDomain(e);
-        return new StepView(step.getStepNo(), step.getTitle(), step.getInstruction(),
-                step.getCompletionCriteria(), step.getHint());
+        return new StepView(
+                step.getStepNo(), step.getTitle(), step.getInstruction(), step.getCompletionCriteria(), step.getHint());
     }
 
     private PreconditionView toPreconditionView(LabPreconditionEntity e) {
         Precondition p = converter.toDomain(e);
-        return new PreconditionView(p.getSortNo(), p.getType().name(), p.getLevel().name(), p.getDescription());
+        return new PreconditionView(
+                p.getSortNo(), p.getType().name(), p.getLevel().name(), p.getDescription());
     }
 }

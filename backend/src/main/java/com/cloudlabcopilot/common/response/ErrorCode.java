@@ -4,7 +4,6 @@ import lombok.Getter;
 
 @Getter
 public enum ErrorCode {
-
     FIELD_REQUIRED(400, "必填字段缺失"),
     INVALID_PARAMETER(400, "参数不合法"),
     INVALID_ENUM_VALUE(400, "枚举取值不合法"),

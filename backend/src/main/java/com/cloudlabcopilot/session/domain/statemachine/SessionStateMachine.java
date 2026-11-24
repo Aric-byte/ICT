@@ -1,10 +1,11 @@
 package com.cloudlabcopilot.session.domain.statemachine;
 
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.session.domain.model.EventType;
 import com.cloudlabcopilot.session.domain.model.SessionStatus;
-import org.springframework.stereotype.Component;
 
 @Component
 public class SessionStateMachine {

@@ -1,10 +1,11 @@
 package com.cloudlabcopilot.diagnosis.api;
 
-import com.cloudlabcopilot.common.response.ApiResponse;
-import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
-import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
-import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
-import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,11 +14,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.io.IOException;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
+import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
+import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
+import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
 
 @RestController
 @RequestMapping("/api/v1/diagnosis")
@@ -48,13 +49,17 @@ public class DiagnosisController {
     @PostMapping(value = "/questions/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestBody AskRequest req) {
         SseEmitter emitter = new SseEmitter(60000L);
-        int[] seq = { 0 };
+        int[] seq = {0};
         try {
             AnswerView answer = service.ask(req);
             send(emitter, seq, "stream_version", Map.of("streamVersion", STREAM_VERSION));
-            send(emitter, seq, "context", Map.of(
-                    "techStack", nvl(answer.techStack()),
-                    "contextCompleteness", nvl(answer.contextCompleteness())));
+            send(
+                    emitter,
+                    seq,
+                    "context",
+                    Map.of(
+                            "techStack", nvl(answer.techStack()),
+                            "contextCompleteness", nvl(answer.contextCompleteness())));
             send(emitter, seq, "restate", Map.of("restate", nvl(answer.restate())));
 
             String explanation = nvl(answer.explanation());
@@ -75,7 +80,10 @@ public class DiagnosisController {
             emitter.complete();
         } catch (Exception e) {
             try {
-                send(emitter, seq, "error",
+                send(
+                        emitter,
+                        seq,
+                        "error",
                         Map.of("message", e.getMessage() == null ? "stream error" : e.getMessage()));
             } catch (Exception ignored) {
                 // ignore send failure
@@ -102,14 +110,28 @@ public class DiagnosisController {
         boolean isConfigured = chatProvider.map(ChatProviderPort::isConfigured).orElse(false);
 
         return ApiResponse.success(Map.of(
-                "provider", activeProvider,
-                "configured", isConfigured,
-                "streamVersion", STREAM_VERSION,
-                "events", List.of(
-                        "stream_version", "context", "restate", "chunk",
-                        "causes", "citations", "next_step", "degraded", "final", "error"),
-                "status", isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY",
-                "note", isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）"));
+                "provider",
+                activeProvider,
+                "configured",
+                isConfigured,
+                "streamVersion",
+                STREAM_VERSION,
+                "events",
+                List.of(
+                        "stream_version",
+                        "context",
+                        "restate",
+                        "chunk",
+                        "causes",
+                        "citations",
+                        "next_step",
+                        "degraded",
+                        "final",
+                        "error"),
+                "status",
+                isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY",
+                "note",
+                isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）"));
     }
 
     private void send(SseEmitter emitter, int[] seq, String name, Object data) throws IOException {

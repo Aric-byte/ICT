@@ -4,7 +4,6 @@ import lombok.Getter;
 
 @Getter
 public enum ResultCode {
-
     SUCCESS(200, "成功"),
     PARAM_ERROR(400, "参数错误"),
     FORBIDDEN(403, "角色不允许"),

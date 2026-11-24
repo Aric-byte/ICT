@@ -1,5 +1,15 @@
 package com.cloudlabcopilot.config;
 
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.lab.application.LabCommandService;
 import com.cloudlabcopilot.lab.domain.model.Difficulty;
@@ -9,15 +19,6 @@ import com.cloudlabcopilot.lab.domain.model.Precondition;
 import com.cloudlabcopilot.lab.domain.model.PreconditionLevel;
 import com.cloudlabcopilot.lab.domain.model.PreconditionType;
 import com.cloudlabcopilot.lab.domain.model.TechStack;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Component;
-
-import java.util.List;
 
 @Component
 @Profile("dev")
@@ -35,7 +36,11 @@ public class DemoDataSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        seed("DEMO-OPENGAUSS-01", "openGauss 入门实验", TechStack.OPEN_GAUSS, Difficulty.BEGINNER,
+        seed(
+                "DEMO-OPENGAUSS-01",
+                "openGauss 入门实验",
+                TechStack.OPEN_GAUSS,
+                Difficulty.BEGINNER,
                 "掌握 openGauss 基本连接与建表",
                 List.of("openGauss", "入门"),
                 List.of(
@@ -47,17 +52,24 @@ public class DemoDataSeeder implements ApplicationRunner {
                         pre(1, PreconditionType.ENV, PreconditionLevel.REQUIRED, "已安装 openGauss 客户端"),
                         pre(2, PreconditionType.KNOWLEDGE, PreconditionLevel.RECOMMENDED, "了解 SQL 基础")));
 
-        seed("DEMO-MYSQL-01", "MySQL 入门实验", TechStack.MYSQL, Difficulty.BEGINNER,
+        seed(
+                "DEMO-MYSQL-01",
+                "MySQL 入门实验",
+                TechStack.MYSQL,
+                Difficulty.BEGINNER,
                 "掌握 MySQL 基本连接与建表",
                 List.of("MySQL", "入门"),
                 List.of(
                         step(1, "连接数据库", "mysql -u root -p", "成功连接", "mysql -u root -p"),
                         step(2, "创建数据库", "CREATE DATABASE demo", "数据库创建成功", "CREATE DATABASE"),
                         step(3, "创建表", "CREATE TABLE t(id int)", "表创建成功", "CREATE TABLE")),
-                List.of(
-                        pre(1, PreconditionType.ENV, PreconditionLevel.REQUIRED, "已安装 MySQL 客户端")));
+                List.of(pre(1, PreconditionType.ENV, PreconditionLevel.REQUIRED, "已安装 MySQL 客户端")));
 
-        seed("DEMO-MYBATIS-01", "MyBatis 入门实验", TechStack.MYBATIS, Difficulty.INTERMEDIATE,
+        seed(
+                "DEMO-MYBATIS-01",
+                "MyBatis 入门实验",
+                TechStack.MYBATIS,
+                Difficulty.INTERMEDIATE,
                 "掌握 MyBatis 映射与查询",
                 List.of("MyBatis", "进阶"),
                 List.of(

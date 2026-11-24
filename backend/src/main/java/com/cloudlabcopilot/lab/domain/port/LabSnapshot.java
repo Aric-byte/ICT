@@ -1,9 +1,9 @@
 package com.cloudlabcopilot.lab.domain.port;
 
+import java.util.List;
+
 import com.cloudlabcopilot.lab.domain.model.LabStep;
 import com.cloudlabcopilot.lab.domain.model.Precondition;
-
-import java.util.List;
 
 public record LabSnapshot(
         Long labId,
@@ -12,5 +12,4 @@ public record LabSnapshot(
         String objective,
         List<LabStep> steps,
         List<Precondition> preconditions,
-        int totalSteps) {
-}
+        int totalSteps) {}

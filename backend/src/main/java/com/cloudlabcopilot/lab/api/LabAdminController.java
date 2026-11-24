@@ -1,12 +1,13 @@
 package com.cloudlabcopilot.lab.api;
 
-import com.cloudlabcopilot.common.response.ApiResponse;
-import com.cloudlabcopilot.lab.api.dto.LabDtos.PagedLabView;
-import com.cloudlabcopilot.lab.application.LabQueryService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.lab.api.dto.LabDtos.PagedLabView;
+import com.cloudlabcopilot.lab.application.LabQueryService;
 
 @RestController
 @RequestMapping("/api/v1/admin/labs")

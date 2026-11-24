@@ -1,5 +1,7 @@
 package com.cloudlabcopilot.lab.domain.guard;
 
+import org.springframework.stereotype.Component;
+
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.common.security.SensitiveContentDetector;
@@ -7,7 +9,6 @@ import com.cloudlabcopilot.common.security.SensitiveDetectionResult;
 import com.cloudlabcopilot.lab.domain.model.LabDefinition;
 import com.cloudlabcopilot.lab.domain.model.LabStep;
 import com.cloudlabcopilot.lab.domain.model.Precondition;
-import org.springframework.stereotype.Component;
 
 @Component
 public class LabContentGuard {

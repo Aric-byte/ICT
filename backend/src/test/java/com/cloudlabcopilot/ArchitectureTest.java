@@ -1,19 +1,21 @@
 package com.cloudlabcopilot;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
-import java.util.List;
-import java.util.Set;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
-
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 /**
  * 分层架构守门测试。
@@ -30,12 +32,11 @@ class ArchitectureTest {
             List.of("diagnosis", "knowledge", "lab", "session", "safety", "retrieval");
 
     /** key = "源模块->目标模块"，value = 豁免的具体类全限定名。 */
-    private static final java.util.Map<String, Set<String>> KNOWN_INFRA_EXCEPTIONS =
-            java.util.Map.of(
-                    "diagnosis->knowledge",
-                    Set.of("com.cloudlabcopilot.diagnosis.application.DiagnosisService"),
-                    "retrieval->knowledge",
-                    Set.of("com.cloudlabcopilot.retrieval.application.RetrievalService"));
+    private static final java.util.Map<String, Set<String>> KNOWN_INFRA_EXCEPTIONS = java.util.Map.of(
+            "diagnosis->knowledge",
+            Set.of("com.cloudlabcopilot.diagnosis.application.DiagnosisService"),
+            "retrieval->knowledge",
+            Set.of("com.cloudlabcopilot.retrieval.application.RetrievalService"));
 
     private static JavaClasses classes;
 
@@ -90,10 +91,8 @@ class ArchitectureTest {
                 if (source.equals(target)) {
                     continue;
                 }
-                Set<String> exceptions =
-                        KNOWN_INFRA_EXCEPTIONS.getOrDefault(source + "->" + target, Set.of());
-                DescribedPredicate<JavaClass> notExempt = new DescribedPredicate<>(
-                        "不在既有分层豁免清单内的 " + source + " 类") {
+                Set<String> exceptions = KNOWN_INFRA_EXCEPTIONS.getOrDefault(source + "->" + target, Set.of());
+                DescribedPredicate<JavaClass> notExempt = new DescribedPredicate<>("不在既有分层豁免清单内的 " + source + " 类") {
                     @Override
                     public boolean test(JavaClass javaClass) {
                         return !exceptions.contains(javaClass.getFullName());
@@ -108,9 +107,7 @@ class ArchitectureTest {
                         .resideInAPackage(".." + target + ".infrastructure..")
                         .because("跨模块只能依赖对方的 api 或 domain/port，禁止穿透到 infrastructure")
                         .allowEmptyShould(true);
-                assertDoesNotThrow(
-                        () -> rule.check(classes),
-                        "模块 " + source + " 违规引用了 " + target + ".infrastructure");
+                assertDoesNotThrow(() -> rule.check(classes), "模块 " + source + " 违规引用了 " + target + ".infrastructure");
             }
         }
     }

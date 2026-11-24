@@ -1,21 +1,22 @@
 package com.cloudlabcopilot.knowledge.infrastructure.converter;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.cloudlabcopilot.knowledge.domain.model.KnowledgeCard;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardErrorPatternEntity;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
-
-import java.util.ArrayList;
-import java.util.List;
 
 @Component
 public class KnowledgeCardConverter {
 
-    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
-    };
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {};
 
     private final ObjectMapper objectMapper;
 
@@ -40,22 +41,26 @@ public class KnowledgeCardConverter {
                 .applicableVersions(readVersions(entity.getApplicableVersions()))
                 .status(entity.getStatus())
                 .reviewStatus(entity.getReviewStatus())
-                .errorPatterns(patterns == null ? new ArrayList<>()
-                        : patterns.stream()
-                                .map(p -> KnowledgeCard.ErrorPattern.builder()
-                                        .pattern(p.getPattern())
-                                        .matchType(p.getMatchType())
-                                        .sortNo(p.getSortNo() == null ? 1 : p.getSortNo())
-                                        .build())
-                                .toList())
-                .causes(causes == null ? new ArrayList<>()
-                        : causes.stream()
-                                .map(c -> KnowledgeCard.Cause.builder()
-                                        .text(c.getCauseText())
-                                        .confidence(c.getConfidence())
-                                        .sortNo(c.getSortNo() == null ? 1 : c.getSortNo())
-                                        .build())
-                                .toList())
+                .errorPatterns(
+                        patterns == null
+                                ? new ArrayList<>()
+                                : patterns.stream()
+                                        .map(p -> KnowledgeCard.ErrorPattern.builder()
+                                                .pattern(p.getPattern())
+                                                .matchType(p.getMatchType())
+                                                .sortNo(p.getSortNo() == null ? 1 : p.getSortNo())
+                                                .build())
+                                        .toList())
+                .causes(
+                        causes == null
+                                ? new ArrayList<>()
+                                : causes.stream()
+                                        .map(c -> KnowledgeCard.Cause.builder()
+                                                .text(c.getCauseText())
+                                                .confidence(c.getConfidence())
+                                                .sortNo(c.getSortNo() == null ? 1 : c.getSortNo())
+                                                .build())
+                                        .toList())
                 .build();
     }
 

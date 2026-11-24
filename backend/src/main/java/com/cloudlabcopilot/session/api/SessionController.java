@@ -1,5 +1,17 @@
 package com.cloudlabcopilot.session.api;
 
+import java.util.List;
+
+import jakarta.validation.Valid;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
 import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.common.security.CurrentOperator;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
@@ -16,17 +28,6 @@ import com.cloudlabcopilot.session.api.dto.SessionDtos.StartSessionRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.TextSubmitRequest;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.TimelineItemView;
 import com.cloudlabcopilot.session.application.SessionAppService;
-import jakarta.validation.Valid;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/sessions")
@@ -70,8 +71,7 @@ public class SessionController {
     }
 
     @PostMapping("/{sessionId}/resume")
-    public ApiResponse<SessionView> resume(
-            @PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<SessionView> resume(@PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
         return ApiResponse.success(service.resume(sessionId, op.operatorId()));
     }
 
@@ -93,8 +93,7 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}")
-    public ApiResponse<SessionView> status(
-            @PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<SessionView> status(@PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
         return ApiResponse.success(service.getStatus(sessionId, op.operatorId()));
     }
 
@@ -105,8 +104,7 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}/context")
-    public ApiResponse<ContextView> context(
-            @PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<ContextView> context(@PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
         return ApiResponse.success(service.getContext(sessionId, op.operatorId()));
     }
 
@@ -119,8 +117,7 @@ public class SessionController {
     }
 
     @PostMapping("/{sessionId}/unblock")
-    public ApiResponse<SessionView> unblock(
-            @PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<SessionView> unblock(@PathVariable String sessionId, @CurrentOperator OperatorPrincipal op) {
         return ApiResponse.success(service.unblock(sessionId, op.operatorId()));
     }
 
@@ -141,8 +138,7 @@ public class SessionController {
     }
 
     @GetMapping
-    public ApiResponse<List<SessionListItemView>> listSessions(
-            @CurrentOperator OperatorPrincipal op) {
+    public ApiResponse<List<SessionListItemView>> listSessions(@CurrentOperator OperatorPrincipal op) {
         return ApiResponse.success(service.listForTeaching(op.operatorId()));
     }
 }

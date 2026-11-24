@@ -1,15 +1,17 @@
 package com.cloudlabcopilot.common.security;
 
-import com.cloudlabcopilot.common.constant.AppConstants;
-import com.cloudlabcopilot.common.exception.BusinessException;
-import com.cloudlabcopilot.common.response.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.core.MethodParameter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
+
+import com.cloudlabcopilot.common.constant.AppConstants;
+import com.cloudlabcopilot.common.exception.BusinessException;
+import com.cloudlabcopilot.common.response.ErrorCode;
 
 @Component
 public class OperatorContextResolver implements HandlerMethodArgumentResolver {

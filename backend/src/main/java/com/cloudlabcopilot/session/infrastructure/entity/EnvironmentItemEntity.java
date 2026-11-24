@@ -1,9 +1,10 @@
 package com.cloudlabcopilot.session.infrastructure.entity;
 
-import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.Data;
-
 import java.time.OffsetDateTime;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import lombok.Data;
 
 @Data
 @TableName("lab_session_environment_item")

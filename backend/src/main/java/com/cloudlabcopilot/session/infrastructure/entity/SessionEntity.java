@@ -1,12 +1,13 @@
 package com.cloudlabcopilot.session.infrastructure.entity;
 
+import java.time.OffsetDateTime;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
-import lombok.Data;
 
-import java.time.OffsetDateTime;
+import lombok.Data;
 
 @Data
 @TableName("lab_session")
@@ -14,6 +15,7 @@ public class SessionEntity {
 
     @TableId(type = IdType.INPUT)
     private String sessionId;
+
     private Long labId;
     private Long versionId;
     private Integer versionNo;
@@ -31,8 +33,10 @@ public class SessionEntity {
     private Boolean preconditionConfirmed;
     private OffsetDateTime preconditionConfirmedAt;
     private String preconditionSnapshot;
+
     @Version
     private Integer rowVersion;
+
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

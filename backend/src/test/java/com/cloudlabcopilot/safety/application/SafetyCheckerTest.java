@@ -1,11 +1,12 @@
 package com.cloudlabcopilot.safety.application;
 
-import com.cloudlabcopilot.common.security.SensitiveContentDetector;
-import com.cloudlabcopilot.safety.domain.model.SafetyCheckResult;
+import static org.assertj.core.api.Assertions.assertThat;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import com.cloudlabcopilot.common.security.SensitiveContentDetector;
+import com.cloudlabcopilot.safety.domain.model.SafetyCheckResult;
 
 @DisplayName("safety 危险规则与凭据检测")
 class SafetyCheckerTest {

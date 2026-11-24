@@ -1,14 +1,5 @@
 package com.cloudlabcopilot.diagnosis.infrastructure.provider;
 
-import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
-import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,6 +9,17 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
 
 @Component
 @ConditionalOnProperty(name = "cloudlab.diagnosis.provider.type", havingValue = "OPENAI_COMPATIBLE")
@@ -70,7 +72,9 @@ public class OpenAiCompatibleProvider implements ChatProviderPort {
             }
 
             Map<String, Object> reqBody = new HashMap<>();
-            reqBody.put("model", p.getModelName() != null && !p.getModelName().contains("待核实") ? p.getModelName() : "default");
+            reqBody.put(
+                    "model",
+                    p.getModelName() != null && !p.getModelName().contains("待核实") ? p.getModelName() : "default");
             reqBody.put("messages", messages);
             reqBody.put("temperature", 0.3);
 

@@ -16,7 +16,8 @@ public interface ChatProviderPort {
     /**
      * 流式调用支持（默认实现为同步降级）
      */
-    default void streamChat(ChatRequest request, Consumer<String> onDelta, Runnable onComplete, Consumer<Throwable> onError) {
+    default void streamChat(
+            ChatRequest request, Consumer<String> onDelta, Runnable onComplete, Consumer<Throwable> onError) {
         try {
             ChatResponse resp = chat(request);
             if (resp != null && resp.content() != null) {
@@ -28,14 +29,11 @@ public interface ChatProviderPort {
         }
     }
 
-    record ChatRequest(String systemPrompt, List<ChatMessage> messages, int maxOutputChars) {
-    }
+    record ChatRequest(String systemPrompt, List<ChatMessage> messages, int maxOutputChars) {}
 
-    record ChatMessage(String role, String content) {
-    }
+    record ChatMessage(String role, String content) {}
 
-    record ChatResponse(String content, String modelId, int elapsedMs) {
-    }
+    record ChatResponse(String content, String modelId, int elapsedMs) {}
 
     class ProviderException extends RuntimeException {
 

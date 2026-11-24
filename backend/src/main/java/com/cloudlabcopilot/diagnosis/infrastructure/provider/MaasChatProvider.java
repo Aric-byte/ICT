@@ -1,14 +1,5 @@
 package com.cloudlabcopilot.diagnosis.infrastructure.provider;
 
-import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
-import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
-
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,6 +14,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
 
 /**
  * 华为云 MaaS (ModelArts Studio) 大模型真实接入客户端
@@ -104,7 +106,8 @@ public class MaasChatProvider implements ChatProviderPort {
     }
 
     @Override
-    public void streamChat(ChatRequest request, Consumer<String> onDelta, Runnable onComplete, Consumer<Throwable> onError) {
+    public void streamChat(
+            ChatRequest request, Consumer<String> onDelta, Runnable onComplete, Consumer<Throwable> onError) {
         if (!isConfigured()) {
             onError.accept(new ProviderException("AI_UNCONFIGURED", "华为云 MaaS 接入点或 API Key 未配置"));
             return;
@@ -122,7 +125,8 @@ public class MaasChatProvider implements ChatProviderPort {
 
             applyAuthHeader(httpReqBuilder, p);
 
-            HttpResponse<InputStream> resp = httpClient.send(httpReqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> resp =
+                    httpClient.send(httpReqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
             int statusCode = resp.statusCode();
             if (statusCode < 200 || statusCode >= 300) {
                 try (InputStream is = resp.body()) {
@@ -131,7 +135,8 @@ public class MaasChatProvider implements ChatProviderPort {
                 }
             }
 
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+            try (BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (line.isBlank() || line.startsWith(":")) {

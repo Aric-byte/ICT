@@ -1,7 +1,14 @@
 package com.cloudlabcopilot;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,14 +19,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -41,51 +42,53 @@ class LabSessionIntegrationTest {
     void fullFlow() throws Exception {
         String labCode = "T-IT-" + System.currentTimeMillis();
 
-        String createBody = """
+        String createBody =
+                """
                 {"labCode":"%s","name":"IT实验","techStack":"MYSQL","difficulty":"BEGINNER",
                  "objective":"集成测试目标","estimatedMinutes":30,"tags":["it"]}
                 """
-                .formatted(labCode);
+                        .formatted(labCode);
         mockMvc.perform(post("/api/v1/labs")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(createBody))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.labCode").value(labCode));
 
-        String stepsBody = """
+        String stepsBody =
+                """
                 {"steps":[{"stepNo":1,"title":"连接","instruction":"mysql -u root","completionCriteria":"成功"},
                           {"stepNo":2,"title":"建表","instruction":"CREATE TABLE","completionCriteria":"成功"}]}
                 """;
         mockMvc.perform(put("/api/v1/labs/" + labCode + "/steps")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(stepsBody))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(stepsBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
-        String preBody = """
+        String preBody =
+                """
                 {"preconditions":[{"sortNo":1,"type":"ENV","level":"REQUIRED","description":"已安装MySQL"}]}
                 """;
         mockMvc.perform(put("/api/v1/labs/" + labCode + "/preconditions")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(preBody))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(preBody))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/labs/" + labCode + "/publish")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR"))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
-        MvcResult catalogResult = mockMvc.perform(get("/api/v1/labs")
-                .header("X-Operator-Id", STUDENT)
-                .header("X-Operator-Role", "STUDENT"))
+        MvcResult catalogResult = mockMvc.perform(
+                        get("/api/v1/labs").header("X-Operator-Id", STUDENT).header("X-Operator-Role", "STUDENT"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andReturn();
@@ -93,8 +96,8 @@ class LabSessionIntegrationTest {
         assertTrue(catalog.path("data").path("total").asLong() >= 1);
 
         MvcResult detailResult = mockMvc.perform(get("/api/v1/labs/" + labCode)
-                .header("X-Operator-Id", STUDENT)
-                .header("X-Operator-Role", "STUDENT"))
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode detail = objectMapper.readTree(detailResult.getResponse().getContentAsString());
@@ -105,10 +108,10 @@ class LabSessionIntegrationTest {
 
         String startBody = "{\"labId\":" + labId + ",\"versionNo\":1,\"preconditionConfirmed\":true}";
         MvcResult startResult = mockMvc.perform(post("/api/v1/sessions")
-                .header("X-Operator-Id", STUDENT)
-                .header("X-Operator-Role", "STUDENT")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(startBody))
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
                 .andReturn();
@@ -117,16 +120,16 @@ class LabSessionIntegrationTest {
         assertFalse(sessionId.isEmpty());
 
         mockMvc.perform(post("/api/v1/sessions/" + sessionId + "/advance")
-                .header("X-Operator-Id", STUDENT)
-                .header("X-Operator-Role", "STUDENT")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"expectStepNo\":1}"))
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectStepNo\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.currentStepNo").value(2));
 
         mockMvc.perform(get("/api/v1/sessions/" + sessionId + "/context")
-                .header("X-Operator-Id", STUDENT)
-                .header("X-Operator-Role", "STUDENT"))
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.stateLabel").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$.data.currentStepNo").value(2));
@@ -140,18 +143,18 @@ class LabSessionIntegrationTest {
                 + labCode
                 + "\",\"name\":\"dup\",\"techStack\":\"MYSQL\",\"difficulty\":\"BEGINNER\",\"objective\":\"o\"}";
         mockMvc.perform(post("/api/v1/labs")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(body))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(post("/api/v1/labs")
-                .header("X-Operator-Id", TEACHER)
-                .header("X-Operator-Role", "AUTHOR")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(body))
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(409))
                 .andExpect(jsonPath("$.errorCode").value("LAB_CODE_CONFLICT"));

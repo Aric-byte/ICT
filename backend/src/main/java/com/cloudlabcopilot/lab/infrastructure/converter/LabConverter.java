@@ -1,5 +1,14 @@
 package com.cloudlabcopilot.lab.infrastructure.converter;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.cloudlabcopilot.lab.domain.model.Difficulty;
 import com.cloudlabcopilot.lab.domain.model.LabDefinition;
 import com.cloudlabcopilot.lab.domain.model.LabStatus;
@@ -13,23 +22,13 @@ import com.cloudlabcopilot.lab.infrastructure.entity.LabDefinitionEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabPreconditionEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabStepEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabVersionEntity;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 
 @Component
 public class LabConverter {
 
-    private static final TypeReference<List<String>> TAG_TYPE = new TypeReference<>() {
-    };
-    private static final TypeReference<List<LabStep>> STEP_TYPE = new TypeReference<>() {
-    };
-    private static final TypeReference<List<Precondition>> PRECONDITION_TYPE = new TypeReference<>() {
-    };
+    private static final TypeReference<List<String>> TAG_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<LabStep>> STEP_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<Precondition>> PRECONDITION_TYPE = new TypeReference<>() {};
 
     private final ObjectMapper objectMapper;
 
