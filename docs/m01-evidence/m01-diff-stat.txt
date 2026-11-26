@@ -1,0 +1,11 @@
+ .env.example                                       |  7 ++++-
+ README.md                                          | 20 +++++++++++--
+ backend/pom.xml                                    |  4 +++
+ .../common/exception/GlobalExceptionHandler.java   |  6 +++-
+ .../cloudlabcopilot/common/response/ErrorCode.java |  1 +
+ .../diagnosis/api/DiagnosisController.java         | 35 ++++++++++++++++++++++
+ .../application/KnowledgeCardService.java          |  7 ++++-
+ .../adapter/KnowledgeCardQueryAdapter.java         | 18 ++++++++++-
+ backend/src/main/resources/application.yml         | 20 +++++++++++++
+ .../adapter/KnowledgeCardQueryAdapterTest.java     | 32 +++++++++++++++++++-
+ 10 files changed, 143 insertions(+), 7 deletions(-)

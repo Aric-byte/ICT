@@ -22,13 +22,16 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.common.security.CurrentOperator;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
+import com.cloudlabcopilot.diagnosis.application.DiagnosisRateLimitGuard;
 import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
 import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort;
 import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
 
 @RestController
@@ -36,14 +39,17 @@ import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
 public class DiagnosisController {
 
     private final DiagnosisService service;
+    private final DiagnosisRateLimitGuard rateLimitGuard;
     private final Optional<ChatProviderPort> chatProvider;
     private final ThreadPoolTaskExecutor streamExecutor;
 
     public DiagnosisController(
             DiagnosisService service,
+            DiagnosisRateLimitGuard rateLimitGuard,
             Optional<ChatProviderPort> chatProvider,
             @Qualifier("diagnosisStreamExecutor") ThreadPoolTaskExecutor streamExecutor) {
         this.service = service;
+        this.rateLimitGuard = rateLimitGuard;
         this.chatProvider = chatProvider;
         this.streamExecutor = streamExecutor;
     }
@@ -53,6 +59,7 @@ public class DiagnosisController {
      */
     @PostMapping("/questions")
     public ApiResponse<AnswerView> ask(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
+        rateLimitGuard.checkOrThrow(op.operatorId());
         return ApiResponse.success(service.ask(req, op.operatorId()));
     }
 
@@ -61,6 +68,34 @@ public class DiagnosisController {
      */
     @PostMapping(value = "/questions/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
+        DiagnosisRateLimitPort.RateLimitResult permit = rateLimitGuard.tryAcquire(op.operatorId());
+        if (!permit.allowed()) {
+            SseEmitter limited = new SseEmitter(0L);
+            AtomicInteger limitedSeq = new AtomicInteger(0);
+            try {
+                send(
+                        limited,
+                        limitedSeq,
+                        DiagnosisStreamContract.EVENT_STREAM_VERSION,
+                        Map.of("streamVersion", DiagnosisStreamContract.VERSION));
+                send(
+                        limited,
+                        limitedSeq,
+                        DiagnosisStreamContract.EVENT_ERROR,
+                        Map.<String, Object>of(
+                                "message",
+                                ErrorCode.DIAGNOSIS_RATE_LIMITED.getMessage(),
+                                "errorCode",
+                                ErrorCode.DIAGNOSIS_RATE_LIMITED.name(),
+                                "retryAfterSeconds",
+                                permit.retryAfterSeconds()));
+            } catch (IOException ignored) {
+                // 客户端已断开
+            }
+            limited.complete();
+            return limited;
+        }
+
         SseEmitter emitter = new SseEmitter(60000L);
         AtomicInteger seq = new AtomicInteger(0);
         AtomicBoolean cancelled = new AtomicBoolean(false);

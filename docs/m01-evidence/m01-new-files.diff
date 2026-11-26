@@ -1,0 +1,1010 @@
+diff --git a/backend/src/main/java/com/cloudlabcopilot/config/RedisIntegrationProperties.java b/backend/src/main/java/com/cloudlabcopilot/config/RedisIntegrationProperties.java
+new file mode 100644
+index 0000000..0ca0f53
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/config/RedisIntegrationProperties.java
+@@ -0,0 +1,33 @@
++package com.cloudlabcopilot.config;
++
++import org.springframework.boot.context.properties.ConfigurationProperties;
++import org.springframework.stereotype.Component;
++
++import lombok.Data;
++
++/**
++ * 华为云 DCS Redis 接入配置。
++ *
++ * <p>当 {@code cloudlab.redis.enabled=false} 时，所有 Redis 相关能力必须自动切换为进程内限流与直查数据库，
++ * 不得强依赖外部 Redis。
++ */
++@Data
++@Component
++@ConfigurationProperties(prefix = "cloudlab.redis")
++public class RedisIntegrationProperties {
++
++    /** 是否启用 Redis（连接华为云 DCS Redis 7）。 */
++    private boolean enabled = false;
++
++    /** 单个限流窗口内允许的最大诊断请求数。 */
++    private int rateLimitPerWindow = 60;
++
++    /** 限流窗口长度（秒）。 */
++    private int rateLimitWindowSeconds = 60;
++
++    /** 知识卡片热点搜索结果缓存时长（秒），默认 5 分钟。 */
++    private int knowledgeCacheTtlSeconds = 300;
++
++    /** 进程内降级窗口的最大操作者条目数，超出后按最旧窗口淘汰。 */
++    private int localWindowMaxEntries = 10000;
++}
+diff --git a/backend/src/main/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuard.java b/backend/src/main/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuard.java
+new file mode 100644
+index 0000000..caf2c2b
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuard.java
+@@ -0,0 +1,35 @@
++package com.cloudlabcopilot.diagnosis.application;
++
++import java.util.Map;
++
++import org.springframework.stereotype.Service;
++
++import com.cloudlabcopilot.common.exception.BusinessException;
++import com.cloudlabcopilot.common.response.ErrorCode;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort.RateLimitResult;
++
++/**
++ * 诊断接口限流守卫：把"是否放行"的判定统一收口到业务错误码 {@link ErrorCode#DIAGNOSIS_RATE_LIMITED}。
++ */
++@Service
++public class DiagnosisRateLimitGuard {
++
++    private final DiagnosisRateLimitPort rateLimitPort;
++
++    public DiagnosisRateLimitGuard(DiagnosisRateLimitPort rateLimitPort) {
++        this.rateLimitPort = rateLimitPort;
++    }
++
++    public RateLimitResult tryAcquire(String operatorId) {
++        return rateLimitPort.tryAcquire(operatorId);
++    }
++
++    public void checkOrThrow(String operatorId) {
++        RateLimitResult result = rateLimitPort.tryAcquire(operatorId);
++        if (!result.allowed()) {
++            throw new BusinessException(
++                    ErrorCode.DIAGNOSIS_RATE_LIMITED, Map.of("retryAfterSeconds", result.retryAfterSeconds()));
++        }
++    }
++}
+diff --git a/backend/src/main/java/com/cloudlabcopilot/diagnosis/domain/port/DiagnosisRateLimitPort.java b/backend/src/main/java/com/cloudlabcopilot/diagnosis/domain/port/DiagnosisRateLimitPort.java
+new file mode 100644
+index 0000000..35f1662
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/diagnosis/domain/port/DiagnosisRateLimitPort.java
+@@ -0,0 +1,18 @@
++package com.cloudlabcopilot.diagnosis.domain.port;
++
++/**
++ * 诊断接口限流能力端口。
++ *
++ * <p>业务只关心"某个操作者在当前窗口是否还能继续提问"，具体使用 Redis 还是进程内计数器由基础设施层实现。
++ */
++public interface DiagnosisRateLimitPort {
++
++    RateLimitResult tryAcquire(String operatorId);
++
++    /**
++     * @param allowed 本次是否放行
++     * @param remaining 当前窗口剩余可用次数
++     * @param retryAfterSeconds 被拒绝时建议的重试等待秒数
++     */
++    record RateLimitResult(boolean allowed, long remaining, long retryAfterSeconds) {}
++}
+diff --git a/backend/src/main/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapter.java b/backend/src/main/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapter.java
+new file mode 100644
+index 0000000..c214506
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapter.java
+@@ -0,0 +1,178 @@
++package com.cloudlabcopilot.diagnosis.infrastructure.adapter;
++
++import java.time.Duration;
++import java.util.ArrayList;
++import java.util.Comparator;
++import java.util.List;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicLong;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.stereotype.Component;
++
++import com.cloudlabcopilot.config.RedisIntegrationProperties;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort;
++
++import io.micrometer.core.instrument.MeterRegistry;
++
++/**
++ * 基于华为云 DCS Redis 的诊断限流器，固定窗口计数并设置 TTL。
++ *
++ * <p>Redis 关闭、连接超时或命令异常时自动回落到进程内固定窗口计数，保证接口不因缓存故障返回 500。
++ */
++@Component
++public class RedisDiagnosisRateLimitAdapter implements DiagnosisRateLimitPort {
++
++    private static final Logger log = LoggerFactory.getLogger(RedisDiagnosisRateLimitAdapter.class);
++
++    private static final String KEY_PREFIX = "cloudlab:diagnosis:ratelimit:";
++    private static final String METRIC_NAME = "cloudlab.redis.ratelimit";
++    private static final String MODULE = "diagnosis";
++    private static final int MAX_OPERATOR_ID_LENGTH = 128;
++    private static final int LOCAL_PURGE_INTERVAL = 256;
++
++    private final StringRedisTemplate redisTemplate;
++    private final RedisIntegrationProperties properties;
++    private final MeterRegistry meterRegistry;
++    private final ConcurrentHashMap<String, LocalWindow> localWindows = new ConcurrentHashMap<>();
++    private final AtomicLong localOperations = new AtomicLong();
++
++    public RedisDiagnosisRateLimitAdapter(
++            StringRedisTemplate redisTemplate, RedisIntegrationProperties properties, MeterRegistry meterRegistry) {
++        this.redisTemplate = redisTemplate;
++        this.properties = properties;
++        this.meterRegistry = meterRegistry;
++    }
++
++    @Override
++    public RateLimitResult tryAcquire(String operatorId) {
++        String safeOperator = safeOperatorId(operatorId);
++        if (properties.isEnabled()) {
++            try {
++                RateLimitResult result = acquireFromRedis(safeOperator);
++                record(result.allowed() ? "allowed" : "rejected");
++                return result;
++            } catch (RuntimeException e) {
++                record("degraded");
++                log.warn("Redis 限流不可用，自动降级为进程内限流: cause={}", e.getClass().getSimpleName());
++            }
++        }
++        RateLimitResult result = acquireLocally(safeOperator);
++        record(result.allowed() ? "allowed" : "rejected");
++        return result;
++    }
++
++    private String safeOperatorId(String operatorId) {
++        String safe = operatorId == null || operatorId.isBlank() ? "anonymous" : operatorId.trim();
++        if (safe.length() > MAX_OPERATOR_ID_LENGTH) {
++            log.warn("诊断限流操作者标识超长，已截断至 {} 字符: actualLength={}", MAX_OPERATOR_ID_LENGTH, safe.length());
++            return safe.substring(0, MAX_OPERATOR_ID_LENGTH);
++        }
++        return safe;
++    }
++
++    private RateLimitResult acquireFromRedis(String operatorId) {
++        String key = KEY_PREFIX + operatorId;
++        int limit = limit();
++        Duration window = window();
++        Long count = redisTemplate.opsForValue().increment(key);
++        long current = count == null ? 0L : count;
++        if (current == 1L) {
++            redisTemplate.expire(key, window);
++        }
++        if (current <= limit) {
++            return new RateLimitResult(true, Math.max(0, limit - current), 0L);
++        }
++        return new RateLimitResult(false, 0L, remainingSeconds(key, window));
++    }
++
++    private long remainingSeconds(String key, Duration window) {
++        Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
++        return ttl == null || ttl <= 0 ? window.getSeconds() : ttl;
++    }
++
++    private RateLimitResult acquireLocally(String operatorId) {
++        int limit = limit();
++        long windowMillis = windowMillis();
++        long now = System.currentTimeMillis();
++        evictExpiredLocalWindowsIfNeeded(now, windowMillis);
++        LocalWindow window = localWindows.compute(operatorId, (key, existing) -> {
++            if (existing == null || now - existing.startMillis >= windowMillis) {
++                return new LocalWindow(now, 1L);
++            }
++            existing.count++;
++            return existing;
++        });
++        trimLocalWindows(operatorId);
++        if (window.count <= limit) {
++            return new RateLimitResult(true, Math.max(0, limit - window.count), 0L);
++        }
++        long elapsed = now - window.startMillis;
++        long retryAfter = Math.max(1L, (windowMillis - elapsed + 999L) / 1000L);
++        return new RateLimitResult(false, 0L, retryAfter);
++    }
++
++    private void evictExpiredLocalWindowsIfNeeded(long now, long windowMillis) {
++        long operations = localOperations.incrementAndGet();
++        if (operations % LOCAL_PURGE_INTERVAL != 0) {
++            return;
++        }
++        localWindows.entrySet().removeIf(entry -> now - entry.getValue().startMillis >= windowMillis);
++    }
++
++    private void trimLocalWindows(String currentOperatorId) {
++        int maxEntries = Math.max(1, properties.getLocalWindowMaxEntries());
++        if (localWindows.size() <= maxEntries) {
++            return;
++        }
++        List<Map.Entry<String, LocalWindow>> snapshot = new ArrayList<>(localWindows.entrySet());
++        snapshot.sort(Comparator.comparingLong((Map.Entry<String, LocalWindow> entry) -> entry.getValue().startMillis));
++        int overflow = localWindows.size() - maxEntries;
++        for (Map.Entry<String, LocalWindow> entry : snapshot) {
++            if (overflow <= 0) {
++                break;
++            }
++            if (entry.getKey().equals(currentOperatorId)) {
++                continue;
++            }
++            if (localWindows.remove(entry.getKey(), entry.getValue())) {
++                overflow--;
++            }
++        }
++    }
++
++    private int limit() {
++        return Math.max(1, properties.getRateLimitPerWindow());
++    }
++
++    private Duration window() {
++        return Duration.ofSeconds(Math.max(1, properties.getRateLimitWindowSeconds()));
++    }
++
++    private long windowMillis() {
++        return Math.max(1, properties.getRateLimitWindowSeconds()) * 1000L;
++    }
++
++    private void record(String outcome) {
++        meterRegistry.counter(METRIC_NAME, "module", MODULE, "outcome", outcome).increment();
++    }
++
++    int localWindowCount() {
++        return localWindows.size();
++    }
++
++    private static final class LocalWindow {
++
++        private final long startMillis;
++        private long count;
++
++        private LocalWindow(long startMillis, long count) {
++            this.startMillis = startMillis;
++            this.count = count;
++        }
++    }
++}
+diff --git a/backend/src/main/java/com/cloudlabcopilot/knowledge/domain/port/KnowledgeSearchCachePort.java b/backend/src/main/java/com/cloudlabcopilot/knowledge/domain/port/KnowledgeSearchCachePort.java
+new file mode 100644
+index 0000000..d8eba3e
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/knowledge/domain/port/KnowledgeSearchCachePort.java
+@@ -0,0 +1,21 @@
++package com.cloudlabcopilot.knowledge.domain.port;
++
++import java.util.List;
++import java.util.Optional;
++
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
++
++/**
++ * 知识卡片热点搜索缓存端口。
++ *
++ * <p>查询侧只感知"缓存命中/未命中"，写侧在卡片状态变化时整体失效搜索缓存。
++ */
++public interface KnowledgeSearchCachePort {
++
++    Optional<List<KnowledgeCardSearchHit>> find(KnowledgeCardSearchQuery query);
++
++    void put(KnowledgeCardSearchQuery query, List<KnowledgeCardSearchHit> hits);
++
++    void evictAll();
++}
+diff --git a/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapter.java b/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapter.java
+new file mode 100644
+index 0000000..faa2e1c
+--- /dev/null
++++ b/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapter.java
+@@ -0,0 +1,166 @@
++package com.cloudlabcopilot.knowledge.infrastructure.adapter;
++
++import java.nio.charset.StandardCharsets;
++import java.security.MessageDigest;
++import java.security.NoSuchAlgorithmException;
++import java.time.Duration;
++import java.util.ArrayList;
++import java.util.HexFormat;
++import java.util.List;
++import java.util.Optional;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.data.redis.core.Cursor;
++import org.springframework.data.redis.core.ScanOptions;
++import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.stereotype.Component;
++
++import com.fasterxml.jackson.core.type.TypeReference;
++import com.fasterxml.jackson.databind.DeserializationFeature;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import com.fasterxml.jackson.databind.ObjectReader;
++
++import com.cloudlabcopilot.config.RedisIntegrationProperties;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
++
++import io.micrometer.core.instrument.MeterRegistry;
++
++/**
++ * 基于华为云 DCS Redis 的知识卡片热点查询缓存。
++ *
++ * <p>Key 统一为 {@code cloudlab:knowledge:search:{sha256}}，默认 TTL 5 分钟；Redis 关闭或异常时读取返回空、
++ * 写入与失效静默跳过，由调用方回源数据库。
++ */
++@Component
++public class RedisKnowledgeSearchCacheAdapter implements KnowledgeSearchCachePort {
++
++    private static final Logger log = LoggerFactory.getLogger(RedisKnowledgeSearchCacheAdapter.class);
++
++    static final String KEY_PREFIX = "cloudlab:knowledge:search:";
++    private static final String METRIC_NAME = "cloudlab.redis.cache";
++    private static final String MODULE = "knowledge";
++    private static final int SCAN_BATCH_SIZE = 500;
++    private static final int MAX_SCAN_ITERATIONS = 200;
++
++    private static final TypeReference<List<KnowledgeCardSearchHit>> HIT_LIST = new TypeReference<>() {};
++
++    private final StringRedisTemplate redisTemplate;
++    private final RedisIntegrationProperties properties;
++    private final ObjectMapper objectMapper;
++    private final MeterRegistry meterRegistry;
++
++    public RedisKnowledgeSearchCacheAdapter(
++            StringRedisTemplate redisTemplate,
++            RedisIntegrationProperties properties,
++            ObjectMapper objectMapper,
++            MeterRegistry meterRegistry) {
++        this.redisTemplate = redisTemplate;
++        this.properties = properties;
++        this.objectMapper = objectMapper;
++        this.meterRegistry = meterRegistry;
++    }
++
++    @Override
++    public Optional<List<KnowledgeCardSearchHit>> find(KnowledgeCardSearchQuery query) {
++        if (!properties.isEnabled() || !cacheable(query)) {
++            return Optional.empty();
++        }
++        try {
++            String json = redisTemplate.opsForValue().get(cacheKey(query));
++            if (json == null || json.isBlank()) {
++                record("miss");
++                return Optional.empty();
++            }
++            ObjectReader reader =
++                    objectMapper.readerFor(HIT_LIST).without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
++            record("hit");
++            return Optional.of(reader.readValue(json));
++        } catch (Exception e) {
++            record("degraded");
++            log.warn("知识卡片缓存读取失败，自动回源数据库: cause={}", e.getClass().getSimpleName());
++            return Optional.empty();
++        }
++    }
++
++    @Override
++    public void put(KnowledgeCardSearchQuery query, List<KnowledgeCardSearchHit> hits) {
++        if (!properties.isEnabled() || !cacheable(query) || hits == null) {
++            return;
++        }
++        try {
++            Duration ttl = Duration.ofSeconds(Math.max(1, properties.getKnowledgeCacheTtlSeconds()));
++            redisTemplate.opsForValue().set(cacheKey(query), objectMapper.writeValueAsString(hits), ttl);
++        } catch (Exception e) {
++            record("degraded");
++            log.warn("知识卡片缓存写入失败，本次直接返回数据库结果: cause={}", e.getClass().getSimpleName());
++        }
++    }
++
++    @Override
++    public void evictAll() {
++        if (!properties.isEnabled()) {
++            return;
++        }
++        try {
++            List<String> batch = new ArrayList<>(SCAN_BATCH_SIZE);
++            int iterations = 0;
++            try (Cursor<String> cursor = redisTemplate.scan(ScanOptions.scanOptions()
++                    .match(KEY_PREFIX + "*")
++                    .count(SCAN_BATCH_SIZE)
++                    .build())) {
++                while (cursor.hasNext()) {
++                    batch.add(cursor.next());
++                    if (batch.size() >= SCAN_BATCH_SIZE) {
++                        deleteBatch(batch);
++                    }
++                    if (++iterations >= MAX_SCAN_ITERATIONS) {
++                        log.warn("知识卡片缓存失效达到扫描迭代上限，剩余 Key 等待 TTL 自然过期: maxIterations={}", MAX_SCAN_ITERATIONS);
++                        break;
++                    }
++                }
++            }
++            if (!batch.isEmpty()) {
++                deleteBatch(batch);
++            }
++        } catch (Exception e) {
++            record("degraded");
++            log.warn("知识卡片缓存失效失败，等待 TTL 自然过期: cause={}", e.getClass().getSimpleName());
++        }
++    }
++
++    private void deleteBatch(List<String> batch) {
++        List<String> toDelete = List.copyOf(batch);
++        batch.clear();
++        redisTemplate.delete(toDelete);
++        record("evicted");
++    }
++
++    private static boolean cacheable(KnowledgeCardSearchQuery query) {
++        return query != null
++                && query.techStack() != null
++                && !query.techStack().isBlank()
++                && query.keyword() != null
++                && !query.keyword().isBlank();
++    }
++
++    static String cacheKey(KnowledgeCardSearchQuery query) {
++        String raw = query.techStack() + "|" + query.keyword() + "|" + query.limit();
++        return KEY_PREFIX + sha256(raw);
++    }
++
++    private static String sha256(String raw) {
++        try {
++            MessageDigest digest = MessageDigest.getInstance("SHA-256");
++            return HexFormat.of().formatHex(digest.digest(raw.getBytes(StandardCharsets.UTF_8)));
++        } catch (NoSuchAlgorithmException e) {
++            throw new IllegalStateException("SHA-256 not available", e);
++        }
++    }
++
++    private void record(String outcome) {
++        meterRegistry.counter(METRIC_NAME, "module", MODULE, "outcome", outcome).increment();
++    }
++}
+diff --git a/backend/src/test/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuardTest.java b/backend/src/test/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuardTest.java
+new file mode 100644
+index 0000000..2fae158
+--- /dev/null
++++ b/backend/src/test/java/com/cloudlabcopilot/diagnosis/application/DiagnosisRateLimitGuardTest.java
+@@ -0,0 +1,41 @@
++package com.cloudlabcopilot.diagnosis.application;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++
++import com.cloudlabcopilot.common.exception.BusinessException;
++import com.cloudlabcopilot.common.response.ErrorCode;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort.RateLimitResult;
++
++@DisplayName("诊断限流错误码映射")
++class DiagnosisRateLimitGuardTest {
++
++    @Test
++    @DisplayName("限流触发时抛出 429 业务错误码")
++    void throwsRateLimitedBusinessException() {
++        DiagnosisRateLimitPort port = mock(DiagnosisRateLimitPort.class);
++        when(port.tryAcquire("student-9")).thenReturn(new RateLimitResult(false, 0, 42));
++        DiagnosisRateLimitGuard guard = new DiagnosisRateLimitGuard(port);
++
++        BusinessException exception = assertThrows(BusinessException.class, () -> guard.checkOrThrow("student-9"));
++
++        assertThat(exception.getCode()).isEqualTo(429);
++        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.DIAGNOSIS_RATE_LIMITED);
++    }
++
++    @Test
++    @DisplayName("未触发限流时正常放行")
++    void allowsUnderLimit() {
++        DiagnosisRateLimitPort port = mock(DiagnosisRateLimitPort.class);
++        when(port.tryAcquire("student-9")).thenReturn(new RateLimitResult(true, 9, 0));
++
++        assertDoesNotThrow(() -> new DiagnosisRateLimitGuard(port).checkOrThrow("student-9"));
++    }
++}
+diff --git a/backend/src/test/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapterTest.java b/backend/src/test/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapterTest.java
+new file mode 100644
+index 0000000..b668a6f
+--- /dev/null
++++ b/backend/src/test/java/com/cloudlabcopilot/diagnosis/infrastructure/adapter/RedisDiagnosisRateLimitAdapterTest.java
+@@ -0,0 +1,165 @@
++package com.cloudlabcopilot.diagnosis.infrastructure.adapter;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.times;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++import java.time.Duration;
++import java.util.concurrent.TimeUnit;
++
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++import org.slf4j.LoggerFactory;
++import org.springframework.data.redis.RedisConnectionFailureException;
++import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.data.redis.core.ValueOperations;
++
++import com.cloudlabcopilot.config.RedisIntegrationProperties;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort.RateLimitResult;
++
++import ch.qos.logback.classic.Logger;
++import ch.qos.logback.classic.spi.ILoggingEvent;
++import ch.qos.logback.core.read.ListAppender;
++import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
++
++@DisplayName("Redis 诊断限流器")
++class RedisDiagnosisRateLimitAdapterTest {
++
++    private static final String KEY = "cloudlab:diagnosis:ratelimit:student-1";
++
++    private StringRedisTemplate redisTemplate;
++    private ValueOperations<String, String> valueOperations;
++    private RedisIntegrationProperties properties;
++    private SimpleMeterRegistry meterRegistry;
++    private RedisDiagnosisRateLimitAdapter adapter;
++
++    @BeforeEach
++    void setUp() {
++        redisTemplate = mock(StringRedisTemplate.class);
++        valueOperations = mock(ValueOperations.class);
++        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
++        properties = new RedisIntegrationProperties();
++        properties.setEnabled(true);
++        properties.setRateLimitPerWindow(2);
++        properties.setRateLimitWindowSeconds(60);
++        meterRegistry = new SimpleMeterRegistry();
++        adapter = new RedisDiagnosisRateLimitAdapter(redisTemplate, properties, meterRegistry);
++    }
++
++    @Test
++    @DisplayName("Redis 正常命中：窗口内前两次放行，第三次拒绝并返回 TTL")
++    void countsWithinWindow() {
++        when(valueOperations.increment(KEY)).thenReturn(1L, 2L, 3L);
++        when(redisTemplate.expire(anyString(), any(Duration.class))).thenReturn(true);
++        when(redisTemplate.getExpire(anyString(), any(TimeUnit.class))).thenReturn(23L);
++
++        assertThat(adapter.tryAcquire("student-1").allowed()).isTrue();
++        assertThat(adapter.tryAcquire("student-1").allowed()).isTrue();
++        RateLimitResult denied = adapter.tryAcquire("student-1");
++        assertThat(denied.allowed()).isFalse();
++        assertThat(denied.retryAfterSeconds()).isEqualTo(23L);
++    }
++
++    @Test
++    @DisplayName("Redis 异常时自动降级为进程内限流且不抛出异常")
++    void fallsBackToLocalOnRedisFailure() {
++        when(valueOperations.increment(anyString())).thenThrow(new RedisConnectionFailureException("redis down"));
++
++        assertThat(adapter.tryAcquire("student-2").allowed()).isTrue();
++        assertThat(adapter.tryAcquire("student-2").allowed()).isTrue();
++        RateLimitResult denied = adapter.tryAcquire("student-2");
++        assertThat(denied.allowed()).isFalse();
++        assertThat(denied.retryAfterSeconds()).isPositive();
++        assertThat(metricCount("degraded")).isEqualTo(3.0);
++    }
++
++    @Test
++    @DisplayName("operatorId 空值与空白统一归并为 anonymous，并去除首尾空白")
++    void normalizesOperatorId() {
++        when(valueOperations.increment("cloudlab:diagnosis:ratelimit:anonymous"))
++                .thenReturn(1L);
++        when(valueOperations.increment("cloudlab:diagnosis:ratelimit:student-3"))
++                .thenReturn(1L);
++        when(redisTemplate.expire(anyString(), any(Duration.class))).thenReturn(true);
++
++        assertThat(adapter.tryAcquire(null).allowed()).isTrue();
++        assertThat(adapter.tryAcquire("   ").allowed()).isTrue();
++        assertThat(adapter.tryAcquire("  student-3  ").allowed()).isTrue();
++
++        verify(valueOperations, times(2)).increment("cloudlab:diagnosis:ratelimit:anonymous");
++        verify(valueOperations).increment("cloudlab:diagnosis:ratelimit:student-3");
++    }
++
++    @Test
++    @DisplayName("operatorId 超过 128 字符时截断后写入 Redis")
++    void truncatesLongOperatorId() {
++        String expectedKey = "cloudlab:diagnosis:ratelimit:" + "x".repeat(128);
++        when(valueOperations.increment(expectedKey)).thenReturn(1L);
++        when(redisTemplate.expire(anyString(), any(Duration.class))).thenReturn(true);
++
++        assertThat(adapter.tryAcquire("x".repeat(200)).allowed()).isTrue();
++
++        verify(valueOperations).increment(expectedKey);
++    }
++
++    @Test
++    @DisplayName("本地降级窗口达到容量上限后按最旧窗口淘汰")
++    void boundsLocalWindows() {
++        properties.setEnabled(false);
++        properties.setLocalWindowMaxEntries(2);
++
++        adapter.tryAcquire("a");
++        adapter.tryAcquire("b");
++        adapter.tryAcquire("c");
++
++        assertThat(adapter.localWindowCount()).isLessThanOrEqualTo(2);
++    }
++
++    @Test
++    @DisplayName("限流结果写入 allowed / rejected 指标")
++    void recordsDecisionMetrics() {
++        when(valueOperations.increment(KEY)).thenReturn(1L, 2L, 3L);
++        when(redisTemplate.expire(anyString(), any(Duration.class))).thenReturn(true);
++        when(redisTemplate.getExpire(anyString(), any(TimeUnit.class))).thenReturn(10L);
++
++        adapter.tryAcquire("student-1");
++        adapter.tryAcquire("student-1");
++        adapter.tryAcquire("student-1");
++
++        assertThat(metricCount("allowed")).isEqualTo(2.0);
++        assertThat(metricCount("rejected")).isEqualTo(1.0);
++    }
++
++    @Test
++    @DisplayName("降级日志不包含连接串或密码字面量")
++    void logsWithoutSensitiveMessage() {
++        Logger logger = (Logger) LoggerFactory.getLogger(RedisDiagnosisRateLimitAdapter.class);
++        ListAppender<ILoggingEvent> appender = new ListAppender<>();
++        appender.start();
++        logger.addAppender(appender);
++        try {
++            when(valueOperations.increment(anyString()))
++                    .thenThrow(new RedisConnectionFailureException("redis://user:password=secret123@host"));
++            adapter.tryAcquire("student-4");
++
++            assertThat(appender.list)
++                    .extracting(ILoggingEvent::getFormattedMessage)
++                    .allSatisfy(message -> assertThat(message).doesNotContain("secret123"));
++        } finally {
++            logger.detachAppender(appender);
++        }
++    }
++
++    private double metricCount(String outcome) {
++        return meterRegistry
++                .get("cloudlab.redis.ratelimit")
++                .tag("outcome", outcome)
++                .counter()
++                .count();
++    }
++}
+diff --git a/backend/src/test/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardStatusCacheEvictionTest.java b/backend/src/test/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardStatusCacheEvictionTest.java
+new file mode 100644
+index 0000000..113ceb4
+--- /dev/null
++++ b/backend/src/test/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardStatusCacheEvictionTest.java
+@@ -0,0 +1,84 @@
++package com.cloudlabcopilot.knowledge.application;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.assertj.core.api.Assertions.assertThatThrownBy;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++import java.util.List;
++
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++
++import com.cloudlabcopilot.common.exception.BusinessException;
++import com.cloudlabcopilot.common.response.ErrorCode;
++import com.cloudlabcopilot.knowledge.domain.guard.KnowledgeCardGuard;
++import com.cloudlabcopilot.knowledge.domain.model.KnowledgeCard;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
++import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
++import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
++import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardCauseMapper;
++import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardErrorPatternMapper;
++import com.cloudlabcopilot.knowledge.infrastructure.mapper.KnowledgeCardMapper;
++
++@DisplayName("知识卡片状态更新触发缓存失效")
++class KnowledgeCardStatusCacheEvictionTest {
++
++    @Test
++    @DisplayName("状态流转成功后调用 evictAll 清理热点搜索缓存")
++    void evictsSearchCacheAfterStatusUpdate() {
++        KnowledgeCardMapper cardMapper = mock(KnowledgeCardMapper.class);
++        KnowledgeCardErrorPatternMapper patternMapper = mock(KnowledgeCardErrorPatternMapper.class);
++        KnowledgeCardCauseMapper causeMapper = mock(KnowledgeCardCauseMapper.class);
++        KnowledgeCardConverter converter = mock(KnowledgeCardConverter.class);
++        KnowledgeSearchCachePort searchCache = mock(KnowledgeSearchCachePort.class);
++
++        KnowledgeCardEntity entity = new KnowledgeCardEntity();
++        entity.setId(1L);
++        entity.setStatus("DRAFT");
++        entity.setReviewStatus("PENDING");
++        when(cardMapper.selectById(1L)).thenReturn(entity);
++        when(patternMapper.selectList(any())).thenReturn(List.of());
++        when(causeMapper.selectList(any())).thenReturn(List.of());
++        when(converter.toDomain(any(), any(), any()))
++                .thenReturn(KnowledgeCard.builder().id(1L).build());
++
++        KnowledgeCardService service = new KnowledgeCardService(
++                cardMapper, patternMapper, causeMapper, converter, mock(KnowledgeCardGuard.class), searchCache);
++
++        KnowledgeCard card = service.updateStatus(1L, "PUBLISHED", "APPROVED");
++
++        assertThat(card.getId()).isEqualTo(1L);
++        verify(cardMapper).updateById(entity);
++        verify(searchCache).evictAll();
++    }
++
++    @Test
++    @DisplayName("校验失败（PUBLISHED 非 APPROVED）时不失效缓存")
++    void doesNotEvictWhenValidationFails() {
++        KnowledgeCardMapper cardMapper = mock(KnowledgeCardMapper.class);
++        KnowledgeSearchCachePort searchCache = mock(KnowledgeSearchCachePort.class);
++        KnowledgeCardEntity entity = new KnowledgeCardEntity();
++        entity.setId(2L);
++        when(cardMapper.selectById(2L)).thenReturn(entity);
++
++        KnowledgeCardService service = new KnowledgeCardService(
++                cardMapper,
++                mock(KnowledgeCardErrorPatternMapper.class),
++                mock(KnowledgeCardCauseMapper.class),
++                mock(KnowledgeCardConverter.class),
++                mock(KnowledgeCardGuard.class),
++                searchCache);
++
++        assertThatThrownBy(() -> service.updateStatus(2L, "PUBLISHED", "PENDING"))
++                .isInstanceOf(BusinessException.class)
++                .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
++                        .isEqualTo(ErrorCode.INVALID_PARAMETER));
++
++        verify(cardMapper, never()).updateById(any());
++        verify(searchCache, never()).evictAll();
++    }
++}
+diff --git a/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapterTest.java b/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapterTest.java
+new file mode 100644
+index 0000000..d23acbc
+--- /dev/null
++++ b/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/RedisKnowledgeSearchCacheAdapterTest.java
+@@ -0,0 +1,209 @@
++package com.cloudlabcopilot.knowledge.infrastructure.adapter;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.assertj.core.api.Assertions.assertThatCode;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.doThrow;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++import java.time.Duration;
++import java.util.List;
++import java.util.Optional;
++
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++import org.slf4j.LoggerFactory;
++import org.springframework.data.redis.RedisConnectionFailureException;
++import org.springframework.data.redis.core.Cursor;
++import org.springframework.data.redis.core.ScanOptions;
++import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.data.redis.core.ValueOperations;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++
++import com.cloudlabcopilot.config.RedisIntegrationProperties;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardCauseView;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
++
++import ch.qos.logback.classic.Logger;
++import ch.qos.logback.classic.spi.ILoggingEvent;
++import ch.qos.logback.core.read.ListAppender;
++import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
++
++@DisplayName("Redis 知识卡片热点缓存")
++class RedisKnowledgeSearchCacheAdapterTest {
++
++    private static final KnowledgeCardSearchQuery QUERY = new KnowledgeCardSearchQuery("JAVA", "NullPointer", 6);
++
++    private static final List<KnowledgeCardSearchHit> HITS = List.of(new KnowledgeCardSearchHit(
++            1L, "JAVA", "空指针", "症状", "下一步", "验证", List.of(new KnowledgeCardCauseView("变量未初始化", "HIGH", 1))));
++
++    private StringRedisTemplate redisTemplate;
++    private ValueOperations<String, String> valueOperations;
++    private RedisIntegrationProperties properties;
++    private SimpleMeterRegistry meterRegistry;
++    private RedisKnowledgeSearchCacheAdapter adapter;
++    private final ObjectMapper objectMapper = new ObjectMapper();
++
++    @BeforeEach
++    void setUp() {
++        redisTemplate = mock(StringRedisTemplate.class);
++        valueOperations = mock(ValueOperations.class);
++        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
++        properties = new RedisIntegrationProperties();
++        properties.setEnabled(true);
++        meterRegistry = new SimpleMeterRegistry();
++        adapter = new RedisKnowledgeSearchCacheAdapter(redisTemplate, properties, objectMapper, meterRegistry);
++    }
++
++    @Test
++    @DisplayName("Redis 正常命中：反序列化缓存值并保持字段完整")
++    void readsCachedHits() throws Exception {
++        when(valueOperations.get(RedisKnowledgeSearchCacheAdapter.cacheKey(QUERY)))
++                .thenReturn(objectMapper.writeValueAsString(HITS));
++
++        Optional<List<KnowledgeCardSearchHit>> cached = adapter.find(QUERY);
++
++        assertThat(cached).isPresent();
++        assertThat(cached.get()).hasSize(1);
++        assertThat(cached.get().get(0).title()).isEqualTo("空指针");
++        assertThat(cached.get().get(0).causes()).containsExactly(new KnowledgeCardCauseView("变量未初始化", "HIGH", 1));
++    }
++
++    @Test
++    @DisplayName("缓存写入使用 5 分钟 TTL")
++    void writesWithFiveMinuteTtl() throws Exception {
++        adapter.put(QUERY, HITS);
++
++        verify(valueOperations)
++                .set(
++                        eq(RedisKnowledgeSearchCacheAdapter.cacheKey(QUERY)),
++                        eq(objectMapper.writeValueAsString(HITS)),
++                        eq(Duration.ofSeconds(300)));
++    }
++
++    @Test
++    @DisplayName("Redis 异常时读取返回空、写入与失效静默跳过，不抛出异常")
++    void degradesOnRedisFailure() {
++        when(valueOperations.get(anyString())).thenThrow(new RedisConnectionFailureException("redis down"));
++        doThrow(new RedisConnectionFailureException("redis down"))
++                .when(valueOperations)
++                .set(anyString(), anyString(), any(Duration.class));
++        when(redisTemplate.scan(any(ScanOptions.class))).thenThrow(new RedisConnectionFailureException("redis down"));
++
++        assertThat(adapter.find(QUERY)).isEmpty();
++        assertThatCode(() -> adapter.put(QUERY, HITS)).doesNotThrowAnyException();
++        assertThatCode(adapter::evictAll).doesNotThrowAnyException();
++    }
++
++    @Test
++    @DisplayName("卡片状态更新时通过 SCAN 分批删除全部搜索缓存")
++    void evictsByScan() {
++        Cursor<String> cursor = mock(Cursor.class);
++        when(cursor.hasNext()).thenReturn(true, true, false);
++        when(cursor.next()).thenReturn("cloudlab:knowledge:search:a", "cloudlab:knowledge:search:b");
++        when(redisTemplate.scan(any(ScanOptions.class))).thenReturn(cursor);
++
++        adapter.evictAll();
++
++        verify(redisTemplate).delete(List.of("cloudlab:knowledge:search:a", "cloudlab:knowledge:search:b"));
++        verify(redisTemplate, never()).keys(anyString());
++    }
++
++    @Test
++    @DisplayName("总开关关闭时不访问 Redis")
++    void disabledSkipsRedis() {
++        properties.setEnabled(false);
++
++        assertThat(adapter.find(QUERY)).isEmpty();
++        assertThatCode(() -> adapter.put(QUERY, HITS)).doesNotThrowAnyException();
++        assertThatCode(adapter::evictAll).doesNotThrowAnyException();
++        verify(valueOperations, never()).get(anyString());
++        verify(redisTemplate, never()).scan(any(ScanOptions.class));
++    }
++
++    @Test
++    @DisplayName("techStack 或 keyword 为空时不发起 Redis 调用")
++    void skipsUncacheableQueries() {
++        assertThat(adapter.find(new KnowledgeCardSearchQuery(null, "NullPointer", 6)))
++                .isEmpty();
++        assertThat(adapter.find(new KnowledgeCardSearchQuery("JAVA", " ", 6))).isEmpty();
++        assertThatCode(() -> adapter.put(new KnowledgeCardSearchQuery(null, "NullPointer", 6), HITS))
++                .doesNotThrowAnyException();
++        verify(valueOperations, never()).get(anyString());
++        verify(valueOperations, never()).set(anyString(), anyString(), any(Duration.class));
++    }
++
++    @Test
++    @DisplayName("缓存值包含未知字段或缺省字段时仍可反序列化")
++    void toleratesUnknownAndMissingFields() {
++        String withUnknownField = "[{\"id\":1,\"techStack\":\"JAVA\",\"title\":\"未知字段\",\"symptom\":\"症状\","
++                + "\"safeNextStep\":\"下一步\",\"verificationMethod\":\"验证\",\"causes\":[],\"legacyField\":\"ignored\"}]";
++        String missingVerification = "[{\"id\":2,\"techStack\":\"JAVA\",\"title\":\"缺省字段\",\"symptom\":\"症状\","
++                + "\"safeNextStep\":\"下一步\",\"causes\":[]}]";
++
++        when(valueOperations.get(RedisKnowledgeSearchCacheAdapter.cacheKey(QUERY)))
++                .thenReturn(withUnknownField, missingVerification);
++
++        assertThat(adapter.find(QUERY).orElseThrow())
++                .extracting(KnowledgeCardSearchHit::title)
++                .containsExactly("未知字段");
++        assertThat(adapter.find(QUERY).orElseThrow())
++                .extracting(KnowledgeCardSearchHit::title)
++                .containsExactly("缺省字段");
++    }
++
++    @Test
++    @DisplayName("缓存命中、未命中与失效写入指标")
++    void recordsCacheMetrics() throws Exception {
++        when(valueOperations.get(RedisKnowledgeSearchCacheAdapter.cacheKey(QUERY)))
++                .thenReturn(objectMapper.writeValueAsString(HITS), (String) null);
++        adapter.find(QUERY);
++        adapter.find(QUERY);
++
++        Cursor<String> cursor = mock(Cursor.class);
++        when(cursor.hasNext()).thenReturn(true, false);
++        when(cursor.next()).thenReturn("cloudlab:knowledge:search:x");
++        when(redisTemplate.scan(any(ScanOptions.class))).thenReturn(cursor);
++        adapter.evictAll();
++
++        assertThat(metricCount("hit")).isEqualTo(1.0);
++        assertThat(metricCount("miss")).isEqualTo(1.0);
++        assertThat(metricCount("evicted")).isEqualTo(1.0);
++    }
++
++    @Test
++    @DisplayName("降级日志不包含连接串或密码字面量")
++    void logsWithoutSensitiveMessage() {
++        Logger logger = (Logger) LoggerFactory.getLogger(RedisKnowledgeSearchCacheAdapter.class);
++        ListAppender<ILoggingEvent> appender = new ListAppender<>();
++        appender.start();
++        logger.addAppender(appender);
++        try {
++            when(valueOperations.get(anyString()))
++                    .thenThrow(new RedisConnectionFailureException("redis://user:password=secret123@host"));
++            adapter.find(QUERY);
++
++            assertThat(appender.list)
++                    .extracting(ILoggingEvent::getFormattedMessage)
++                    .allSatisfy(message -> assertThat(message).doesNotContain("secret123"));
++        } finally {
++            logger.detachAppender(appender);
++        }
++    }
++
++    private double metricCount(String outcome) {
++        return meterRegistry
++                .get("cloudlab.redis.cache")
++                .tag("outcome", outcome)
++                .counter()
++                .count();
++    }
++}

@@ -1,0 +1,398 @@
+diff --git a/.env.example b/.env.example
+index c6f2b43..6fed235 100644
+--- a/.env.example
++++ b/.env.example
+@@ -18,10 +18,15 @@ DB_DRIVER=org.postgresql.Driver
+ # ----- Flyway 迁移 -----
+ FLYWAY_ENABLED=true
+ 
+-# ----- Redis（可选基础设施；当前后端尚未接入缓存/限流，仅容器编排预留）-----
++# ----- 华为云 DCS Redis（可选基础设施；关闭时自动使用进程内限流与直查数据库）-----
+ REDIS_HOST=your-redis-host-here
+ REDIS_PORT=6379
+ REDIS_PASSWORD=your-redis-password-here
++CLOUDLAB_REDIS_ENABLED=false
++CLOUDLAB_REDIS_RATE_LIMIT=60
++CLOUDLAB_REDIS_RATE_WINDOW_SECONDS=60
++CLOUDLAB_REDIS_KNOWLEDGE_TTL_SECONDS=300
++CLOUDLAB_REDIS_LOCAL_WINDOW_MAX=10000
+ 
+ # ----- 华为云通用 -----
+ HW_REGION=cn-north-4
+diff --git a/README.md b/README.md
+index 076a2d9..fdc1f52 100644
+--- a/README.md
++++ b/README.md
+@@ -14,7 +14,7 @@
+ ### 核心亮点
+ 1. **Java 专属堆栈与错误感知**：精准抽取 NPE、Spring Bean 缺失、端口占用、MyBatis 映射未绑定、javac 编译报错及出错源码行。
+ 2. **多层代码安全审查护栏**：不仅防范 SQL 注入与危险系统命令（`rm -rf`），更严格拦截 Java 恶意系统调用（`Runtime.getRuntime().exec`、`System.exit`、非法反射与凭据泄漏）。
+-3. **华为云协同**：对接华为云 MaaS（昇腾大模型能力）与华为云 RDS（持久化存储）；未配置模型时自动降级到本地规则引擎。Redis 目前仅在 `docker-compose.yml` 中预留编排，**后端尚未接入缓存与限流实现**。
++3. **华为云协同**：对接华为云 MaaS（昇腾大模型能力）、华为云 RDS（持久化存储）与华为云 DCS Redis 7（诊断限流 + 知识热点缓存）；未配置模型或 Redis 不可用时自动降级到本地规则引擎与进程内限流，接口不返回 500。
+ 4. **标准化量化评测体系**：内置 Java 常见报错基准评测数据集与自动化评测脚本，执行后生成 `docs/evaluation-report.md`，满足创新赛评测留证要求。
+ 
+ ---
+@@ -193,6 +193,16 @@ DB_USERNAME=postgres
+ DB_PASSWORD=your-db-password-here
+ FLYWAY_ENABLED=true
+ 
++# 华为云 DCS Redis 7（可选基础设施）
++REDIS_HOST=your-redis-host-here
++REDIS_PORT=6379
++REDIS_PASSWORD=your-redis-password-here
++CLOUDLAB_REDIS_ENABLED=false
++CLOUDLAB_REDIS_RATE_LIMIT=60
++CLOUDLAB_REDIS_RATE_WINDOW_SECONDS=60
++CLOUDLAB_REDIS_KNOWLEDGE_TTL_SECONDS=300
++CLOUDLAB_REDIS_LOCAL_WINDOW_MAX=10000
++
+ # 华为云 MaaS / 大模型接入（可选）
+ # Provider 类型：MAAS / OPENAI_COMPATIBLE / NONE
+ CLOUDLAB_DIAGNOSIS_PROVIDER_TYPE=MAAS
+@@ -202,4 +212,10 @@ MAAS_MODEL=your-maas-model-name-here
+ ```
+ 
+ > 端点变量名以 `application.yml` 为准：`MAAS_ENDPOINT_URL`；同时兼容 `CLOUDLAB_DIAGNOSIS_PROVIDER_ENDPOINT_URL`。
+-> 未配置任何模型凭据时，系统自动降级到本地规则引擎，接口不会返回 500。
+\ No newline at end of file
++> 未配置任何模型凭据时，系统自动降级到本地规则引擎，接口不会返回 500。
++
++> **Redis 降级口径**：`CLOUDLAB_REDIS_ENABLED=false` 或 Redis 连接异常时，诊断限流自动回落为进程内固定窗口，知识检索直查数据库，接口不返回 500。
++> **限流参数**：`CLOUDLAB_REDIS_RATE_LIMIT` 为单窗口允许请求数（默认 60），`CLOUDLAB_REDIS_RATE_WINDOW_SECONDS` 为窗口秒数（默认 60）；超限返回 `DIAGNOSIS_RATE_LIMITED`。
++> **缓存可见性**：知识热点缓存 TTL 默认 300 秒；卡片状态更新会立即失效缓存，失效失败时最长 300 秒后自然过期。
++> **多副本降级口径**：Redis 正常时多副本共享配额；Redis 降级后各副本独立计数，总放行量约为 `副本数 × 阈值`。
++> **本地窗口上限**：`CLOUDLAB_REDIS_LOCAL_WINDOW_MAX` 限制降级期进程内窗口条目数（默认 10000），超出后按最旧窗口淘汰。
+\ No newline at end of file
+diff --git a/backend/pom.xml b/backend/pom.xml
+index 853a32f..c47bfed 100644
+--- a/backend/pom.xml
++++ b/backend/pom.xml
+@@ -47,6 +47,10 @@
+             <groupId>org.springframework.boot</groupId>
+             <artifactId>spring-boot-starter-actuator</artifactId>
+         </dependency>
++        <dependency>
++            <groupId>org.springframework.boot</groupId>
++            <artifactId>spring-boot-starter-data-redis</artifactId>
++        </dependency>
+ 
+         <dependency>
+             <groupId>com.baomidou</groupId>
+diff --git a/backend/src/main/java/com/cloudlabcopilot/common/exception/GlobalExceptionHandler.java b/backend/src/main/java/com/cloudlabcopilot/common/exception/GlobalExceptionHandler.java
+index c461ccf..0ed4c93 100644
+--- a/backend/src/main/java/com/cloudlabcopilot/common/exception/GlobalExceptionHandler.java
++++ b/backend/src/main/java/com/cloudlabcopilot/common/exception/GlobalExceptionHandler.java
+@@ -5,6 +5,7 @@ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ import java.util.stream.Collectors;
+ 
++import jakarta.servlet.http.HttpServletResponse;
+ import jakarta.validation.ConstraintViolationException;
+ 
+ import org.slf4j.Logger;
+@@ -43,8 +44,11 @@ public class GlobalExceptionHandler {
+     }
+ 
+     @ExceptionHandler(BusinessException.class)
+-    public ApiResponse<Void> handleBusinessException(BusinessException e) {
++    public ApiResponse<Void> handleBusinessException(BusinessException e, HttpServletResponse response) {
+         log.warn("业务异常: code={}, errorCode={}, message={}", e.getCode(), e.getErrorCode(), e.getMessage());
++        if (e.getErrorCode() == ErrorCode.DIAGNOSIS_RATE_LIMITED) {
++            response.setStatus(e.getCode());
++        }
+         ApiResponse<Void> resp = ApiResponse.error(e.getCode(), e.getMessage());
+         if (e.getErrorCode() != null) {
+             resp.setErrorCode(e.getErrorCode().name());
+diff --git a/backend/src/main/java/com/cloudlabcopilot/common/response/ErrorCode.java b/backend/src/main/java/com/cloudlabcopilot/common/response/ErrorCode.java
+index 182ac9b..f9ec9ce 100644
+--- a/backend/src/main/java/com/cloudlabcopilot/common/response/ErrorCode.java
++++ b/backend/src/main/java/com/cloudlabcopilot/common/response/ErrorCode.java
+@@ -60,6 +60,7 @@ public enum ErrorCode {
+     DIAGNOSIS_THREAD_BUSY(409, "对话线程正在处理中"),
+     DIAGNOSIS_THREAD_LIMIT_REACHED(400, "对话线程数量已达上限"),
+     DIAGNOSIS_TOPIC_SHIFT_SUGGESTED(409, "检测到话题变化，建议开启新线程"),
++    DIAGNOSIS_RATE_LIMITED(429, "诊断请求过于频繁，请稍后重试"),
+     DIAGNOSIS_AI_UNCONFIGURED(503, "诊断服务暂不可用（AI 未配置）"),
+     DIAGNOSIS_AI_UNAVAILABLE(503, "诊断服务暂不可用"),
+     DIAGNOSIS_STREAM_LIMIT_REACHED(429, "流式并发已达上限"),
+diff --git a/backend/src/main/java/com/cloudlabcopilot/diagnosis/api/DiagnosisController.java b/backend/src/main/java/com/cloudlabcopilot/diagnosis/api/DiagnosisController.java
+index c005c08..de22e87 100644
+--- a/backend/src/main/java/com/cloudlabcopilot/diagnosis/api/DiagnosisController.java
++++ b/backend/src/main/java/com/cloudlabcopilot/diagnosis/api/DiagnosisController.java
+@@ -22,13 +22,16 @@ import org.springframework.web.bind.annotation.RestController;
+ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+ 
+ import com.cloudlabcopilot.common.response.ApiResponse;
++import com.cloudlabcopilot.common.response.ErrorCode;
+ import com.cloudlabcopilot.common.security.CurrentOperator;
+ import com.cloudlabcopilot.common.security.OperatorPrincipal;
+ import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
+ import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
++import com.cloudlabcopilot.diagnosis.application.DiagnosisRateLimitGuard;
+ import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
+ import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
+ import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
++import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisRateLimitPort;
+ import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
+ 
+ @RestController
+@@ -36,14 +39,17 @@ import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
+ public class DiagnosisController {
+ 
+     private final DiagnosisService service;
++    private final DiagnosisRateLimitGuard rateLimitGuard;
+     private final Optional<ChatProviderPort> chatProvider;
+     private final ThreadPoolTaskExecutor streamExecutor;
+ 
+     public DiagnosisController(
+             DiagnosisService service,
++            DiagnosisRateLimitGuard rateLimitGuard,
+             Optional<ChatProviderPort> chatProvider,
+             @Qualifier("diagnosisStreamExecutor") ThreadPoolTaskExecutor streamExecutor) {
+         this.service = service;
++        this.rateLimitGuard = rateLimitGuard;
+         this.chatProvider = chatProvider;
+         this.streamExecutor = streamExecutor;
+     }
+@@ -53,6 +59,7 @@ public class DiagnosisController {
+      */
+     @PostMapping("/questions")
+     public ApiResponse<AnswerView> ask(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
++        rateLimitGuard.checkOrThrow(op.operatorId());
+         return ApiResponse.success(service.ask(req, op.operatorId()));
+     }
+ 
+@@ -61,6 +68,34 @@ public class DiagnosisController {
+      */
+     @PostMapping(value = "/questions/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+     public SseEmitter stream(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
++        DiagnosisRateLimitPort.RateLimitResult permit = rateLimitGuard.tryAcquire(op.operatorId());
++        if (!permit.allowed()) {
++            SseEmitter limited = new SseEmitter(0L);
++            AtomicInteger limitedSeq = new AtomicInteger(0);
++            try {
++                send(
++                        limited,
++                        limitedSeq,
++                        DiagnosisStreamContract.EVENT_STREAM_VERSION,
++                        Map.of("streamVersion", DiagnosisStreamContract.VERSION));
++                send(
++                        limited,
++                        limitedSeq,
++                        DiagnosisStreamContract.EVENT_ERROR,
++                        Map.<String, Object>of(
++                                "message",
++                                ErrorCode.DIAGNOSIS_RATE_LIMITED.getMessage(),
++                                "errorCode",
++                                ErrorCode.DIAGNOSIS_RATE_LIMITED.name(),
++                                "retryAfterSeconds",
++                                permit.retryAfterSeconds()));
++            } catch (IOException ignored) {
++                // 客户端已断开
++            }
++            limited.complete();
++            return limited;
++        }
++
+         SseEmitter emitter = new SseEmitter(60000L);
+         AtomicInteger seq = new AtomicInteger(0);
+         AtomicBoolean cancelled = new AtomicBoolean(false);
+diff --git a/backend/src/main/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardService.java b/backend/src/main/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardService.java
+index 2bd816e..b5e800b 100644
+--- a/backend/src/main/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardService.java
++++ b/backend/src/main/java/com/cloudlabcopilot/knowledge/application/KnowledgeCardService.java
+@@ -16,6 +16,7 @@ import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.CardView;
+ import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.PagedCards;
+ import com.cloudlabcopilot.knowledge.domain.guard.KnowledgeCardGuard;
+ import com.cloudlabcopilot.knowledge.domain.model.KnowledgeCard;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
+ import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
+@@ -32,18 +33,21 @@ public class KnowledgeCardService {
+     private final KnowledgeCardCauseMapper causeMapper;
+     private final KnowledgeCardConverter converter;
+     private final KnowledgeCardGuard guard;
++    private final KnowledgeSearchCachePort searchCache;
+ 
+     public KnowledgeCardService(
+             KnowledgeCardMapper cardMapper,
+             KnowledgeCardErrorPatternMapper patternMapper,
+             KnowledgeCardCauseMapper causeMapper,
+             KnowledgeCardConverter converter,
+-            KnowledgeCardGuard guard) {
++            KnowledgeCardGuard guard,
++            KnowledgeSearchCachePort searchCache) {
+         this.cardMapper = cardMapper;
+         this.patternMapper = patternMapper;
+         this.causeMapper = causeMapper;
+         this.converter = converter;
+         this.guard = guard;
++        this.searchCache = searchCache;
+     }
+ 
+     @Transactional
+@@ -81,6 +85,7 @@ public class KnowledgeCardService {
+         entity.setReviewStatus(reviewStatus);
+         entity.setUpdatedAt(OffsetDateTime.now());
+         cardMapper.updateById(entity);
++        searchCache.evictAll();
+         return loadCard(cardId);
+     }
+ 
+diff --git a/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapter.java b/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapter.java
+index 7641840..7ec1226 100644
+--- a/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapter.java
++++ b/backend/src/main/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapter.java
+@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
+ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+ 
+ import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
+ import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
+@@ -25,12 +26,17 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
+     private final KnowledgeCardMapper cardMapper;
+     private final KnowledgeCardCauseMapper causeMapper;
+     private final KnowledgeCardConverter converter;
++    private final KnowledgeSearchCachePort searchCache;
+ 
+     public KnowledgeCardQueryAdapter(
+-            KnowledgeCardMapper cardMapper, KnowledgeCardCauseMapper causeMapper, KnowledgeCardConverter converter) {
++            KnowledgeCardMapper cardMapper,
++            KnowledgeCardCauseMapper causeMapper,
++            KnowledgeCardConverter converter,
++            KnowledgeSearchCachePort searchCache) {
+         this.cardMapper = cardMapper;
+         this.causeMapper = causeMapper;
+         this.converter = converter;
++        this.searchCache = searchCache;
+     }
+ 
+     @Override
+@@ -62,6 +68,16 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
+         if (query == null || query.keyword() == null || query.keyword().isBlank()) {
+             return List.of();
+         }
++        Optional<List<KnowledgeCardSearchHit>> cached = searchCache.find(query);
++        if (cached.isPresent()) {
++            return cached.get();
++        }
++        List<KnowledgeCardSearchHit> fresh = queryDatabase(query);
++        searchCache.put(query, fresh);
++        return fresh;
++    }
++
++    private List<KnowledgeCardSearchHit> queryDatabase(KnowledgeCardSearchQuery query) {
+         String like = "%" + query.keyword() + "%";
+         List<KnowledgeCardEntity> entities = cardMapper.search(query.techStack(), query.keyword(), like);
+         if (entities == null || entities.isEmpty()) {
+diff --git a/backend/src/main/resources/application.yml b/backend/src/main/resources/application.yml
+index 7b7271a..7fe6b84 100644
+--- a/backend/src/main/resources/application.yml
++++ b/backend/src/main/resources/application.yml
+@@ -15,6 +15,15 @@ spring:
+     locations: classpath:db/migration
+     baseline-on-migrate: true
+ 
++  # 华为云 DCS Redis 7 连接配置；cloudlab.redis.enabled=false 时不会发起任何 Redis 调用
++  data:
++    redis:
++      host: ${REDIS_HOST:localhost}
++      port: ${REDIS_PORT:6379}
++      password: ${REDIS_PASSWORD:}
++      timeout: ${REDIS_TIMEOUT:500ms}
++      connect-timeout: ${REDIS_CONNECT_TIMEOUT:500ms}
++
+   mvc:
+     throw-exception-if-no-handler-found: true
+   web:
+@@ -38,6 +47,10 @@ management:
+   endpoint:
+     health:
+       show-details: when_authorized
++  # Redis 未启用时不注册 Redis 健康检查，避免无 Redis 环境将整体健康状态拖为 DOWN
++  health:
++    redis:
++      enabled: ${CLOUDLAB_REDIS_ENABLED:false}
+ 
+ mybatis-plus:
+   configuration:
+@@ -53,6 +66,13 @@ cloudlab:
+   demo:
+     seed:
+       enabled: false
++  redis:
++    # 总开关：false 时完全使用进程内限流 + 直查数据库的本地降级实现
++    enabled: ${CLOUDLAB_REDIS_ENABLED:false}
++    rate-limit-per-window: ${CLOUDLAB_REDIS_RATE_LIMIT:60}
++    rate-limit-window-seconds: ${CLOUDLAB_REDIS_RATE_WINDOW_SECONDS:60}
++    knowledge-cache-ttl-seconds: ${CLOUDLAB_REDIS_KNOWLEDGE_TTL_SECONDS:300}
++    local-window-max-entries: ${CLOUDLAB_REDIS_LOCAL_WINDOW_MAX:10000}
+   diagnosis:
+     provider:
+       type: ${CLOUDLAB_DIAGNOSIS_PROVIDER_TYPE:MAAS}
+diff --git a/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapterTest.java b/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapterTest.java
+index 0b28988..08d4efc 100644
+--- a/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapterTest.java
++++ b/backend/src/test/java/com/cloudlabcopilot/knowledge/infrastructure/adapter/KnowledgeCardQueryAdapterTest.java
+@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ 
+ import java.util.List;
++import java.util.Optional;
+ 
+ import org.junit.jupiter.api.BeforeEach;
+ import org.junit.jupiter.api.DisplayName;
+@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
+ import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardCauseView;
+ import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
+ import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
++import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
+ import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
+ import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
+@@ -28,13 +30,41 @@ class KnowledgeCardQueryAdapterTest {
+ 
+     private KnowledgeCardMapper cardMapper;
+     private KnowledgeCardCauseMapper causeMapper;
++    private KnowledgeSearchCachePort searchCache;
+     private KnowledgeCardQueryAdapter adapter;
+ 
+     @BeforeEach
+     void setUp() {
+         cardMapper = mock(KnowledgeCardMapper.class);
+         causeMapper = mock(KnowledgeCardCauseMapper.class);
+-        adapter = new KnowledgeCardQueryAdapter(cardMapper, causeMapper, mock(KnowledgeCardConverter.class));
++        searchCache = mock(KnowledgeSearchCachePort.class);
++        when(searchCache.find(any())).thenReturn(Optional.empty());
++        adapter =
++                new KnowledgeCardQueryAdapter(cardMapper, causeMapper, mock(KnowledgeCardConverter.class), searchCache);
++    }
++
++    @Test
++    @DisplayName("Redis 正常命中时直接返回缓存且不查数据库")
++    void cacheHitSkipsDatabase() {
++        KnowledgeCardSearchHit cachedHit = new KnowledgeCardSearchHit(9L, "JAVA", "缓存命中", "症状", "下一步", "验证", List.of());
++        when(searchCache.find(any())).thenReturn(Optional.of(List.of(cachedHit)));
++
++        List<KnowledgeCardSearchHit> hits = adapter.search(new KnowledgeCardSearchQuery("JAVA", "cached", 6));
++
++        assertThat(hits).containsExactly(cachedHit);
++        verify(cardMapper, never()).search(any(), any(), any());
++    }
++
++    @Test
++    @DisplayName("缓存未命中时回源数据库并回填缓存")
++    void cacheMissQueriesDatabaseAndPuts() {
++        when(cardMapper.search(any(), any(), any())).thenReturn(List.of(card(5L, "JAVA", "甲", "症状", "下一步", "验证")));
++        when(causeMapper.selectList(any())).thenReturn(List.of());
++
++        adapter.search(new KnowledgeCardSearchQuery("JAVA", "miss", 6));
++
++        verify(cardMapper).search(eq("JAVA"), eq("miss"), eq("%miss%"));
++        verify(searchCache).put(any(), any());
+     }
+ 
+     @Test

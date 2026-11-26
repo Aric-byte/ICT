@@ -5,6 +5,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 
 import org.slf4j.Logger;
@@ -43,8 +44,11 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(BusinessException.class)
-    public ApiResponse<Void> handleBusinessException(BusinessException e) {
+    public ApiResponse<Void> handleBusinessException(BusinessException e, HttpServletResponse response) {
         log.warn("业务异常: code={}, errorCode={}, message={}", e.getCode(), e.getErrorCode(), e.getMessage());
+        if (e.getErrorCode() == ErrorCode.DIAGNOSIS_RATE_LIMITED) {
+            response.setStatus(e.getCode());
+        }
         ApiResponse<Void> resp = ApiResponse.error(e.getCode(), e.getMessage());
         if (e.getErrorCode() != null) {
             resp.setErrorCode(e.getErrorCode().name());

@@ -15,6 +15,15 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
+  # 华为云 DCS Redis 7 连接配置；cloudlab.redis.enabled=false 时不会发起任何 Redis 调用
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: ${REDIS_TIMEOUT:500ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:500ms}
+
   mvc:
     throw-exception-if-no-handler-found: true
   web:
@@ -38,6 +47,10 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+  # Redis 未启用时不注册 Redis 健康检查，避免无 Redis 环境将整体健康状态拖为 DOWN
+  health:
+    redis:
+      enabled: ${CLOUDLAB_REDIS_ENABLED:false}
 
 mybatis-plus:
   configuration:
@@ -53,6 +66,13 @@ cloudlab:
   demo:
     seed:
       enabled: false
+  redis:
+    # 总开关：false 时完全使用进程内限流 + 直查数据库的本地降级实现
+    enabled: ${CLOUDLAB_REDIS_ENABLED:false}
+    rate-limit-per-window: ${CLOUDLAB_REDIS_RATE_LIMIT:60}
+    rate-limit-window-seconds: ${CLOUDLAB_REDIS_RATE_WINDOW_SECONDS:60}
+    knowledge-cache-ttl-seconds: ${CLOUDLAB_REDIS_KNOWLEDGE_TTL_SECONDS:300}
+    local-window-max-entries: ${CLOUDLAB_REDIS_LOCAL_WINDOW_MAX:10000}
   diagnosis:
     provider:
       type: ${CLOUDLAB_DIAGNOSIS_PROVIDER_TYPE:MAAS}

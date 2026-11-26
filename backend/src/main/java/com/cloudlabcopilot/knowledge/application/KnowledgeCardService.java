@@ -16,6 +16,7 @@ import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.CardView;
 import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.PagedCards;
 import com.cloudlabcopilot.knowledge.domain.guard.KnowledgeCardGuard;
 import com.cloudlabcopilot.knowledge.domain.model.KnowledgeCard;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
 import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
@@ -32,18 +33,21 @@ public class KnowledgeCardService {
     private final KnowledgeCardCauseMapper causeMapper;
     private final KnowledgeCardConverter converter;
     private final KnowledgeCardGuard guard;
+    private final KnowledgeSearchCachePort searchCache;
 
     public KnowledgeCardService(
             KnowledgeCardMapper cardMapper,
             KnowledgeCardErrorPatternMapper patternMapper,
             KnowledgeCardCauseMapper causeMapper,
             KnowledgeCardConverter converter,
-            KnowledgeCardGuard guard) {
+            KnowledgeCardGuard guard,
+            KnowledgeSearchCachePort searchCache) {
         this.cardMapper = cardMapper;
         this.patternMapper = patternMapper;
         this.causeMapper = causeMapper;
         this.converter = converter;
         this.guard = guard;
+        this.searchCache = searchCache;
     }
 
     @Transactional
@@ -81,6 +85,7 @@ public class KnowledgeCardService {
         entity.setReviewStatus(reviewStatus);
         entity.setUpdatedAt(OffsetDateTime.now());
         cardMapper.updateById(entity);
+        searchCache.evictAll();
         return loadCard(cardId);
     }
 

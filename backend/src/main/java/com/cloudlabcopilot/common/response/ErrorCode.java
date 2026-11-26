@@ -60,6 +60,7 @@ public enum ErrorCode {
     DIAGNOSIS_THREAD_BUSY(409, "对话线程正在处理中"),
     DIAGNOSIS_THREAD_LIMIT_REACHED(400, "对话线程数量已达上限"),
     DIAGNOSIS_TOPIC_SHIFT_SUGGESTED(409, "检测到话题变化，建议开启新线程"),
+    DIAGNOSIS_RATE_LIMITED(429, "诊断请求过于频繁，请稍后重试"),
     DIAGNOSIS_AI_UNCONFIGURED(503, "诊断服务暂不可用（AI 未配置）"),
     DIAGNOSIS_AI_UNAVAILABLE(503, "诊断服务暂不可用"),
     DIAGNOSIS_STREAM_LIMIT_REACHED(429, "流式并发已达上限"),

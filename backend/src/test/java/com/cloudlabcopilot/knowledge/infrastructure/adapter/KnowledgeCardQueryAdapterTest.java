@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardCauseView;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
 import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
@@ -28,13 +30,41 @@ class KnowledgeCardQueryAdapterTest {
 
     private KnowledgeCardMapper cardMapper;
     private KnowledgeCardCauseMapper causeMapper;
+    private KnowledgeSearchCachePort searchCache;
     private KnowledgeCardQueryAdapter adapter;
 
     @BeforeEach
     void setUp() {
         cardMapper = mock(KnowledgeCardMapper.class);
         causeMapper = mock(KnowledgeCardCauseMapper.class);
-        adapter = new KnowledgeCardQueryAdapter(cardMapper, causeMapper, mock(KnowledgeCardConverter.class));
+        searchCache = mock(KnowledgeSearchCachePort.class);
+        when(searchCache.find(any())).thenReturn(Optional.empty());
+        adapter =
+                new KnowledgeCardQueryAdapter(cardMapper, causeMapper, mock(KnowledgeCardConverter.class), searchCache);
+    }
+
+    @Test
+    @DisplayName("Redis 正常命中时直接返回缓存且不查数据库")
+    void cacheHitSkipsDatabase() {
+        KnowledgeCardSearchHit cachedHit = new KnowledgeCardSearchHit(9L, "JAVA", "缓存命中", "症状", "下一步", "验证", List.of());
+        when(searchCache.find(any())).thenReturn(Optional.of(List.of(cachedHit)));
+
+        List<KnowledgeCardSearchHit> hits = adapter.search(new KnowledgeCardSearchQuery("JAVA", "cached", 6));
+
+        assertThat(hits).containsExactly(cachedHit);
+        verify(cardMapper, never()).search(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("缓存未命中时回源数据库并回填缓存")
+    void cacheMissQueriesDatabaseAndPuts() {
+        when(cardMapper.search(any(), any(), any())).thenReturn(List.of(card(5L, "JAVA", "甲", "症状", "下一步", "验证")));
+        when(causeMapper.selectList(any())).thenReturn(List.of());
+
+        adapter.search(new KnowledgeCardSearchQuery("JAVA", "miss", 6));
+
+        verify(cardMapper).search(eq("JAVA"), eq("miss"), eq("%miss%"));
+        verify(searchCache).put(any(), any());
     }
 
     @Test

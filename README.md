@@ -14,7 +14,7 @@
 ### 核心亮点
 1. **Java 专属堆栈与错误感知**：精准抽取 NPE、Spring Bean 缺失、端口占用、MyBatis 映射未绑定、javac 编译报错及出错源码行。
 2. **多层代码安全审查护栏**：不仅防范 SQL 注入与危险系统命令（`rm -rf`），更严格拦截 Java 恶意系统调用（`Runtime.getRuntime().exec`、`System.exit`、非法反射与凭据泄漏）。
-3. **华为云协同**：对接华为云 MaaS（昇腾大模型能力）与华为云 RDS（持久化存储）；未配置模型时自动降级到本地规则引擎。Redis 目前仅在 `docker-compose.yml` 中预留编排，**后端尚未接入缓存与限流实现**。
+3. **华为云协同**：对接华为云 MaaS（昇腾大模型能力）、华为云 RDS（持久化存储）与华为云 DCS Redis 7（诊断限流 + 知识热点缓存）；未配置模型或 Redis 不可用时自动降级到本地规则引擎与进程内限流，接口不返回 500。
 4. **标准化量化评测体系**：内置 Java 常见报错基准评测数据集与自动化评测脚本，执行后生成 `docs/evaluation-report.md`，满足创新赛评测留证要求。
 
 ---
@@ -69,7 +69,7 @@ ICT/
 │   ├── evaluate_agent.ps1      # 自动化量化评测脚本（生成 docs/evaluation-report.md）
 │   └── acceptance-matrix.csv   # 验收指标矩阵表
 │
-├── docs/                       # 门禁裁决与量化评测报告归档
+├── docs/                       # 门禁裁决、CodeArts 开发证据画廊（codearts-evidence.md）与评测报告归档
 └── resources/                  # 创新赛官方申报书、规格说明书材料归档
 ```
 
@@ -193,6 +193,16 @@ DB_USERNAME=postgres
 DB_PASSWORD=your-db-password-here
 FLYWAY_ENABLED=true
 
+# 华为云 DCS Redis 7（可选基础设施）
+REDIS_HOST=your-redis-host-here
+REDIS_PORT=6379
+REDIS_PASSWORD=your-redis-password-here
+CLOUDLAB_REDIS_ENABLED=false
+CLOUDLAB_REDIS_RATE_LIMIT=60
+CLOUDLAB_REDIS_RATE_WINDOW_SECONDS=60
+CLOUDLAB_REDIS_KNOWLEDGE_TTL_SECONDS=300
+CLOUDLAB_REDIS_LOCAL_WINDOW_MAX=10000
+
 # 华为云 MaaS / 大模型接入（可选）
 # Provider 类型：MAAS / OPENAI_COMPATIBLE / NONE
 CLOUDLAB_DIAGNOSIS_PROVIDER_TYPE=MAAS
@@ -203,3 +213,9 @@ MAAS_MODEL=your-maas-model-name-here
 
 > 端点变量名以 `application.yml` 为准：`MAAS_ENDPOINT_URL`；同时兼容 `CLOUDLAB_DIAGNOSIS_PROVIDER_ENDPOINT_URL`。
 > 未配置任何模型凭据时，系统自动降级到本地规则引擎，接口不会返回 500。
+
+> **Redis 降级口径**：`CLOUDLAB_REDIS_ENABLED=false` 或 Redis 连接异常时，诊断限流自动回落为进程内固定窗口，知识检索直查数据库，接口不返回 500。
+> **限流参数**：`CLOUDLAB_REDIS_RATE_LIMIT` 为单窗口允许请求数（默认 60），`CLOUDLAB_REDIS_RATE_WINDOW_SECONDS` 为窗口秒数（默认 60）；超限返回 `DIAGNOSIS_RATE_LIMITED`。
+> **缓存可见性**：知识热点缓存 TTL 默认 300 秒；卡片状态更新会立即失效缓存，失效失败时最长 300 秒后自然过期。
+> **多副本降级口径**：Redis 正常时多副本共享配额；Redis 降级后各副本独立计数，总放行量约为 `副本数 × 阈值`。
+> **本地窗口上限**：`CLOUDLAB_REDIS_LOCAL_WINDOW_MAX` 限制降级期进程内窗口条目数（默认 10000），超出后按最旧窗口淘汰。

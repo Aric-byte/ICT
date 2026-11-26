@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
+import com.cloudlabcopilot.knowledge.domain.port.KnowledgeSearchCachePort;
 import com.cloudlabcopilot.knowledge.infrastructure.converter.KnowledgeCardConverter;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardCauseEntity;
 import com.cloudlabcopilot.knowledge.infrastructure.entity.KnowledgeCardEntity;
@@ -25,12 +26,17 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
     private final KnowledgeCardMapper cardMapper;
     private final KnowledgeCardCauseMapper causeMapper;
     private final KnowledgeCardConverter converter;
+    private final KnowledgeSearchCachePort searchCache;
 
     public KnowledgeCardQueryAdapter(
-            KnowledgeCardMapper cardMapper, KnowledgeCardCauseMapper causeMapper, KnowledgeCardConverter converter) {
+            KnowledgeCardMapper cardMapper,
+            KnowledgeCardCauseMapper causeMapper,
+            KnowledgeCardConverter converter,
+            KnowledgeSearchCachePort searchCache) {
         this.cardMapper = cardMapper;
         this.causeMapper = causeMapper;
         this.converter = converter;
+        this.searchCache = searchCache;
     }
 
     @Override
@@ -62,6 +68,16 @@ public class KnowledgeCardQueryAdapter implements KnowledgeCardQueryPort {
         if (query == null || query.keyword() == null || query.keyword().isBlank()) {
             return List.of();
         }
+        Optional<List<KnowledgeCardSearchHit>> cached = searchCache.find(query);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        List<KnowledgeCardSearchHit> fresh = queryDatabase(query);
+        searchCache.put(query, fresh);
+        return fresh;
+    }
+
+    private List<KnowledgeCardSearchHit> queryDatabase(KnowledgeCardSearchQuery query) {
         String like = "%" + query.keyword() + "%";
         List<KnowledgeCardEntity> entities = cardMapper.search(query.techStack(), query.keyword(), like);
         if (entities == null || entities.isEmpty()) {
