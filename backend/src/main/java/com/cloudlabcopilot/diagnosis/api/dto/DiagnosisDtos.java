@@ -28,5 +28,6 @@ public final class DiagnosisDtos {
             List<String> evidenceGaps,
             String safetyNotice,
             String techStack,
-            String contextCompleteness) {}
+            String contextCompleteness,
+            String safetyCategory) {}
 }

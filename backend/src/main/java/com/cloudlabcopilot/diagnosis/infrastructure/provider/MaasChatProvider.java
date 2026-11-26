@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
 import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
+import com.cloudlabcopilot.diagnosis.infrastructure.security.SecretMasker;
 
 /**
  * 华为云 MaaS (ModelArts Studio) 大模型真实接入客户端
@@ -84,8 +85,11 @@ public class MaasChatProvider implements ChatProviderPort {
             HttpResponse<String> resp = httpClient.send(httpReqBuilder.build(), HttpResponse.BodyHandlers.ofString());
             int statusCode = resp.statusCode();
             if (statusCode < 200 || statusCode >= 300) {
-                log.warn("华为云 MaaS 响应非 2xx: status={}, body={}", statusCode, resp.body());
-                throw new ProviderException("AI_HTTP_ERROR", "华为云 MaaS 返回状态码: " + statusCode + ", 原因: " + resp.body());
+                log.warn(
+                        "华为云 MaaS 响应非 2xx: status={}, bodySummary={}", statusCode, SecretMasker.summarize(resp.body()));
+                throw new ProviderException(
+                        "AI_HTTP_ERROR",
+                        "华为云 MaaS 返回状态码: " + statusCode + ", 响应摘要: " + SecretMasker.summarize(resp.body()));
             }
 
             JsonNode root = objectMapper.readTree(resp.body());
@@ -131,7 +135,9 @@ public class MaasChatProvider implements ChatProviderPort {
             if (statusCode < 200 || statusCode >= 300) {
                 try (InputStream is = resp.body()) {
                     String errBody = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-                    throw new ProviderException("AI_HTTP_ERROR", "MaaS 流式接口异常: " + statusCode + ", " + errBody);
+                    throw new ProviderException(
+                            "AI_HTTP_ERROR",
+                            "MaaS 流式接口异常: " + statusCode + ", 响应摘要: " + SecretMasker.summarize(errBody));
                 }
             }
 

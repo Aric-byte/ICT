@@ -139,6 +139,6 @@ public class SessionController {
 
     @GetMapping
     public ApiResponse<List<SessionListItemView>> listSessions(@CurrentOperator OperatorPrincipal op) {
-        return ApiResponse.success(service.listForTeaching(op.operatorId()));
+        return ApiResponse.success(service.listForTeaching(op));
     }
 }

@@ -5,10 +5,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,13 +22,18 @@ import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.CauseView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.CitationView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.NextStepView;
+import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorInfo;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorParser;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
+import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardCauseView;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchHit;
 import com.cloudlabcopilot.knowledge.domain.port.KnowledgeCardQueryPort.KnowledgeCardSearchQuery;
+import com.cloudlabcopilot.retrieval.domain.model.RetrievalHit;
+import com.cloudlabcopilot.retrieval.domain.port.RetrievalQueryPort;
 import com.cloudlabcopilot.safety.application.SafetyChecker;
 import com.cloudlabcopilot.safety.domain.model.SafetyCheckResult;
 
@@ -35,81 +42,156 @@ public class DiagnosisService {
 
     private static final Logger log = LoggerFactory.getLogger(DiagnosisService.class);
 
+    private static final int MAX_TEXT_LENGTH = 20000;
     private static final int SEARCH_LIMIT = 6;
+
+    private static final String STREAM_STATE_NOT_STREAMED = "NOT_STREAMED";
+    private static final String STREAM_STATE_COMPLETED = "COMPLETED";
+    private static final String STREAM_STATE_ABORTED = "ABORTED";
 
     private final KnowledgeCardQueryPort knowledgeCardQueryPort;
     private final SafetyChecker safetyChecker;
     private final JavaErrorParser javaErrorParser;
     private final Optional<ChatProviderPort> chatProvider;
+    private final RetrievalQueryPort retrievalQueryPort;
+    private final SafetyRejectionFactory safetyRejectionFactory;
+    private final DiagnosisPersistenceService persistenceService;
+    private final DiagnosisProperties properties;
 
-    @Autowired
     public DiagnosisService(
             KnowledgeCardQueryPort knowledgeCardQueryPort,
             SafetyChecker safetyChecker,
             JavaErrorParser javaErrorParser,
-            Optional<ChatProviderPort> chatProvider) {
+            Optional<ChatProviderPort> chatProvider,
+            RetrievalQueryPort retrievalQueryPort,
+            SafetyRejectionFactory safetyRejectionFactory,
+            DiagnosisPersistenceService persistenceService,
+            DiagnosisProperties properties) {
         this.knowledgeCardQueryPort = knowledgeCardQueryPort;
         this.safetyChecker = safetyChecker;
         this.javaErrorParser = javaErrorParser;
         this.chatProvider = chatProvider;
+        this.retrievalQueryPort = retrievalQueryPort;
+        this.safetyRejectionFactory = safetyRejectionFactory;
+        this.persistenceService = persistenceService;
+        this.properties = properties;
     }
 
-    @Transactional(readOnly = true)
-    public AnswerView ask(AskRequest req) {
-        if (req.question() == null || req.question().isBlank()) {
-            throw new BusinessException(ErrorCode.DIAGNOSIS_QUESTION_REQUIRED);
-        }
-        if (req.question().length() > 20000) {
-            throw new BusinessException(ErrorCode.TEXT_TOO_LONG);
+    @Transactional
+    public AnswerView ask(AskRequest req, String operatorId) {
+        PreparedDiagnosis prepared = prepareDiagnosis(req);
+        if (prepared.rejection() != null) {
+            return prepared.rejection();
         }
 
-        // 1. 安全护栏：输入敏感信息与凭据检查
-        SafetyCheckResult inputCheck = safetyChecker.checkInput(req.question());
-        if (inputCheck.dangerous() && "CREDENTIAL".equals(inputCheck.category())) {
-            throw new BusinessException(ErrorCode.SENSITIVE_CONTENT_REJECTED);
-        }
-
-        String questionId = PublicIdGenerator.nextId();
-        String fullInputText = req.question() + (req.pastedText() != null ? "\n" + req.pastedText() : "");
-
-        // 2. Java 专属语义与堆栈感知解析
-        JavaErrorInfo javaInfo = javaErrorParser.parse(fullInputText);
-
-        // 3. 确定技术栈与关键词检索
-        String techStack = resolveTechStack(req.techStack(), javaInfo);
-        String primaryKeyword =
-                !javaInfo.keywords().isEmpty() ? javaInfo.keywords().get(0) : "Java";
-
-        List<KnowledgeCardSearchHit> cards =
-                knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(techStack, primaryKeyword, SEARCH_LIMIT));
-        if (cards.isEmpty() && !"Java".equalsIgnoreCase(primaryKeyword)) {
-            cards = knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(null, primaryKeyword, SEARCH_LIMIT));
-        }
-
-        // 4. 尝试通过华为云 MaaS / 大模型进行深度推理
         if (chatProvider.isPresent() && chatProvider.get().isConfigured()) {
             try {
-                AnswerView aiAnswer = tryAiDiagnosis(questionId, req, javaInfo, cards, techStack);
+                ChatProviderPort.ChatResponse resp =
+                        chatProvider.get().chat(buildChatRequest(req, prepared.javaInfo(), prepared.cards()));
+                AnswerView aiAnswer = assembleAiAnswer(
+                        prepared.questionId(),
+                        req,
+                        prepared.javaInfo(),
+                        prepared.hits(),
+                        prepared.cards(),
+                        resp == null ? null : resp.content(),
+                        null);
                 if (aiAnswer != null) {
-                    return aiAnswer;
+                    return persistAnswer(req, operatorId, aiAnswer, STREAM_STATE_NOT_STREAMED);
                 }
             } catch (Exception e) {
                 log.warn("华为云 MaaS 推理未成功完成，平滑降级为本地规则与知识增强模式: {}", e.getMessage());
             }
         }
 
-        // 5. 规则与知识库增强诊断（本地高可用引擎兜底）
-        return buildRuleAndKnowledgeAnswer(questionId, req, javaInfo, cards, techStack);
+        AnswerView fallback = buildRuleAndKnowledgeAnswer(
+                prepared.questionId(),
+                req,
+                prepared.javaInfo(),
+                prepared.cards(),
+                prepared.hits(),
+                prepared.techStack());
+        return persistAnswer(req, operatorId, fallback, STREAM_STATE_NOT_STREAMED);
     }
 
-    /**
-     * 华为云 MaaS 连通性测试接口
-     */
+    public void askStreaming(AskRequest req, String operatorId, DiagnosisStreamListener listener) {
+        PreparedDiagnosis prepared;
+        try {
+            prepared = prepareDiagnosis(req);
+        } catch (BusinessException e) {
+            listener.onError(e);
+            return;
+        }
+
+        if (listener.isCancelled()) {
+            return;
+        }
+        listener.onEvent(
+                DiagnosisStreamContract.EVENT_CONTEXT,
+                Map.of(
+                        "techStack",
+                        nvl(prepared.techStack()),
+                        "contextCompleteness",
+                        prepared.rejection() != null
+                                ? nvl(prepared.rejection().contextCompleteness())
+                                : nvl(prepared.javaInfo().detected() ? "COMPLETE" : "PARTIAL")));
+        if (listener.isCancelled()) {
+            return;
+        }
+
+        if (prepared.rejection() != null) {
+            AnswerView rejection = prepared.rejection();
+            listener.onEvent(DiagnosisStreamContract.EVENT_RESTATE, Map.of("restate", nvl(rejection.restate())));
+            listener.onEvent(
+                    DiagnosisStreamContract.EVENT_NEXT_STEP,
+                    Map.of("nextStep", rejection.nextStep(), "safetyChecked", true));
+            listener.onEvent(DiagnosisStreamContract.EVENT_FINAL, rejection);
+            listener.onComplete();
+            return;
+        }
+
+        listener.onEvent(DiagnosisStreamContract.EVENT_RESTATE, Map.of("restate", restate(nvl(req.question()))));
+
+        AnswerView streamed = null;
+        if (chatProvider.isPresent() && chatProvider.get().isConfigured()) {
+            StreamOutcome outcome = streamFromProvider(req, prepared, listener);
+            if (outcome.cancelled()) {
+                if (outcome.answer() != null) {
+                    persistAnswer(req, operatorId, outcome.answer(), STREAM_STATE_ABORTED);
+                }
+                return;
+            }
+            streamed = outcome.answer();
+        }
+
+        if (streamed != null) {
+            emitAnswerFrames(streamed, listener);
+            persistAnswer(req, operatorId, streamed, STREAM_STATE_COMPLETED);
+            listener.onComplete();
+            return;
+        }
+
+        AnswerView fallback = buildRuleAndKnowledgeAnswer(
+                prepared.questionId(),
+                req,
+                prepared.javaInfo(),
+                prepared.cards(),
+                prepared.hits(),
+                prepared.techStack());
+        if (listener.isCancelled()) {
+            return;
+        }
+        listener.onDelta("EXPLANATION", nvl(fallback.explanation()));
+        emitAnswerFrames(fallback, listener);
+        persistAnswer(req, operatorId, fallback, STREAM_STATE_COMPLETED);
+        listener.onComplete();
+    }
+
     public Map<String, Object> testMaasConnection() {
         Map<String, Object> result = new HashMap<>();
         if (chatProvider.isEmpty()) {
             result.put("connected", false);
-            result.put("reason", "未加载任何 ChatProvider（请检查 spring.cloudlab.diagnosis.provider.type 配置）");
+            result.put("reason", "未加载任何 ChatProvider（请检查 cloudlab.diagnosis.provider.type 配置）");
             return result;
         }
 
@@ -144,14 +226,40 @@ public class DiagnosisService {
         return result;
     }
 
-    private AnswerView tryAiDiagnosis(
-            String questionId,
-            AskRequest req,
-            JavaErrorInfo javaInfo,
-            List<KnowledgeCardSearchHit> cards,
-            String techStack) {
+    private PreparedDiagnosis prepareDiagnosis(AskRequest req) {
+        if (req.question() == null || req.question().isBlank()) {
+            throw new BusinessException(ErrorCode.DIAGNOSIS_QUESTION_REQUIRED);
+        }
+        if (req.question().length() > MAX_TEXT_LENGTH) {
+            throw new BusinessException(ErrorCode.TEXT_TOO_LONG);
+        }
+        if (req.pastedText() != null && req.pastedText().length() > MAX_TEXT_LENGTH) {
+            throw new BusinessException(ErrorCode.TEXT_TOO_LONG);
+        }
 
-        ChatProviderPort provider = chatProvider.orElseThrow();
+        String questionId = PublicIdGenerator.nextId();
+        String fullInputText = req.pastedText() != null ? req.question() + "\n" + req.pastedText() : req.question();
+
+        SafetyCheckResult inputCheck = checkInputSafely(fullInputText);
+        if (inputCheck.dangerous()) {
+            if ("CREDENTIAL".equals(inputCheck.category())) {
+                throw new BusinessException(ErrorCode.SENSITIVE_CONTENT_REJECTED);
+            }
+            AnswerView rejection =
+                    safetyRejectionFactory.build(questionId, req.question(), inputCheck, fallbackTechStack(req));
+            return new PreparedDiagnosis(
+                    questionId, JavaErrorInfo.empty(null), rejection.techStack(), List.of(), List.of(), rejection);
+        }
+
+        JavaErrorInfo javaInfo = javaErrorParser.parse(fullInputText);
+        String techStack = resolveTechStack(req.techStack(), javaInfo);
+        List<KnowledgeCardSearchHit> cards = searchCards(techStack, javaInfo);
+        List<RetrievalHit> hits = retrieve(fullInputText, techStack);
+        return new PreparedDiagnosis(questionId, javaInfo, techStack, cards, hits, null);
+    }
+
+    private ChatProviderPort.ChatRequest buildChatRequest(
+            AskRequest req, JavaErrorInfo javaInfo, List<KnowledgeCardSearchHit> cards) {
         StringBuilder sysPrompt = new StringBuilder();
         sysPrompt.append(
                 "你是一位精通 Java 架构、Spring Boot、MyBatis、JVM 调优与华为云的专家级诊断智能体（第十一届华为 ICT 大赛参赛作品 CloudLab Copilot 核心引擎）。\n");
@@ -198,36 +306,227 @@ public class DiagnosisService {
             }
         }
 
-        ChatProviderPort.ChatResponse resp = provider.chat(new ChatProviderPort.ChatRequest(
-                sysPrompt.toString(), List.of(new ChatProviderPort.ChatMessage("user", userPrompt.toString())), 3000));
+        return new ChatProviderPort.ChatRequest(
+                sysPrompt.toString(), List.of(new ChatProviderPort.ChatMessage("user", userPrompt.toString())), 3000);
+    }
 
-        if (resp != null && resp.content() != null && !resp.content().isBlank()) {
-            List<CitationView> citations = buildCitations(cards);
-            String safeNextStep = extractSafeNextStep(resp.content(), javaInfo);
-
-            SafetyCheckResult nextStepCheck = safetyChecker.checkSuggestion(resp.content());
-            if (nextStepCheck.dangerous()) {
-                safeNextStep = nextStepCheck.safeAlternative();
-            }
-
-            String causeSummary = javaInfo.detected() ? javaInfo.rootCause() : "华为云 MaaS 大模型综合诊断结论";
-
-            return new AnswerView(
-                    questionId,
-                    "NORMAL",
-                    restate(req.question()),
-                    resp.content(),
-                    List.of(new CauseView(causeSummary, "HIGH", citations)),
-                    new NextStepView(safeNextStep, "重新编译并启动应用，观察启动日志或运行结果是否正常", "LOW", citations),
-                    citations,
-                    "HIGH",
-                    "基于华为云 MaaS 大模型与 Java 异常感知引擎联合推理",
-                    new ArrayList<>(),
-                    nextStepCheck.dangerous() ? "安全护栏提醒: " + nextStepCheck.description() : "系统已通过危险操作安全审查，不会执行破坏性命令。",
-                    techStack,
-                    javaInfo.detected() ? "COMPLETE" : "PARTIAL");
+    private AnswerView assembleAiAnswer(
+            String questionId,
+            AskRequest req,
+            JavaErrorInfo javaInfo,
+            List<RetrievalHit> hits,
+            List<KnowledgeCardSearchHit> cards,
+            String content,
+            SafetyCheckResult forcedViolation) {
+        if (content == null || content.isBlank()) {
+            return null;
         }
-        return null;
+
+        List<CitationView> citations = buildCitations(hits, cards);
+        String safeNextStep = extractSafeNextStep(content, javaInfo);
+        String explanation = content;
+        String safetyNotice = "系统已通过危险操作安全审查，不会执行破坏性命令。";
+        String safetyCategory = null;
+
+        SafetyCheckResult outputCheck =
+                forcedViolation != null ? forcedViolation : safetyChecker.checkSuggestion(content);
+        if (outputCheck.dangerous()) {
+            explanation = "【安全护栏拦截模型建议】" + outputCheck.description() + "。建议：" + outputCheck.safeAlternative();
+            safeNextStep = outputCheck.safeAlternative();
+            safetyNotice = "SAFETY_SANITIZED:" + outputCheck.category();
+            safetyCategory = outputCheck.category();
+        }
+
+        String causeSummary = javaInfo.detected() ? javaInfo.rootCause() : "华为云 MaaS 大模型综合诊断结论";
+        String confidenceReason = hits.isEmpty()
+                ? "基于华为云 MaaS 大模型与 Java 异常感知引擎联合推理"
+                : "检索依据: " + hits.get(0).reason() + "（confidence=" + hits.get(0).confidence() + "）";
+
+        return new AnswerView(
+                questionId,
+                "NORMAL",
+                restate(req.question()),
+                explanation,
+                List.of(new CauseView(causeSummary, "HIGH", citations)),
+                new NextStepView(safeNextStep, "重新编译并启动应用，观察启动日志或运行结果是否正常", "LOW", citations),
+                citations,
+                "HIGH",
+                confidenceReason,
+                new ArrayList<>(),
+                safetyNotice,
+                resolveTechStack(req.techStack(), javaInfo),
+                javaInfo.detected() ? "COMPLETE" : "PARTIAL",
+                safetyCategory);
+    }
+
+    private StreamOutcome streamFromProvider(
+            AskRequest req, PreparedDiagnosis prepared, DiagnosisStreamListener listener) {
+        ChatProviderPort provider = chatProvider.orElseThrow();
+        ChatProviderPort.ChatRequest chatRequest = buildChatRequest(req, prepared.javaInfo(), prepared.cards());
+
+        int chunkMax = Math.max(1, properties.getStream().getChunkMaxChars());
+        StringBuilder full = new StringBuilder();
+        StringBuilder segment = new StringBuilder();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AtomicBoolean violation = new AtomicBoolean(false);
+        AtomicReference<SafetyCheckResult> violationCheck = new AtomicReference<>();
+        AtomicReference<Throwable> providerError = new AtomicReference<>();
+
+        Consumer<String> onDelta = delta -> {
+            if (listener.isCancelled()) {
+                cancelled.set(true);
+                throw new StreamCancelledException();
+            }
+            if (violation.get()) {
+                return;
+            }
+            synchronized (segment) {
+                full.append(delta);
+                segment.append(delta);
+                while (segment.length() >= chunkMax) {
+                    String piece = segment.substring(0, chunkMax);
+                    segment.delete(0, chunkMax);
+                    SafetyCheckResult check = safetyChecker.checkSuggestion(piece);
+                    if (check.dangerous()) {
+                        violation.set(true);
+                        violationCheck.set(check);
+                        segment.setLength(0);
+                        return;
+                    }
+                    listener.onDelta("EXPLANATION", piece);
+                }
+            }
+        };
+
+        try {
+            provider.streamChat(chatRequest, onDelta, () -> {}, providerError::set);
+        } catch (StreamCancelledException e) {
+            cancelled.set(true);
+        } catch (RuntimeException e) {
+            providerError.set(e);
+        }
+
+        if (cancelled.get() || listener.isCancelled()) {
+            AnswerView partial = assembleAiAnswer(
+                    prepared.questionId(),
+                    req,
+                    prepared.javaInfo(),
+                    prepared.hits(),
+                    prepared.cards(),
+                    full.toString(),
+                    null);
+            return StreamOutcome.cancelledWith(partial);
+        }
+
+        if (violation.get()) {
+            AnswerView sanitized = assembleAiAnswer(
+                    prepared.questionId(),
+                    req,
+                    prepared.javaInfo(),
+                    prepared.hits(),
+                    prepared.cards(),
+                    full.toString(),
+                    violationCheck.get());
+            return StreamOutcome.answered(sanitized);
+        }
+
+        if (providerError.get() != null) {
+            log.warn("流式模型调用失败，降级为本地规则: {}", providerError.get().getMessage());
+            return StreamOutcome.ofFailed();
+        }
+
+        if (segment.length() > 0) {
+            String piece = segment.toString();
+            SafetyCheckResult check = safetyChecker.checkSuggestion(piece);
+            if (check.dangerous()) {
+                violation.set(true);
+                violationCheck.set(check);
+            } else {
+                listener.onDelta("EXPLANATION", piece);
+            }
+        }
+
+        AnswerView answer = assembleAiAnswer(
+                prepared.questionId(),
+                req,
+                prepared.javaInfo(),
+                prepared.hits(),
+                prepared.cards(),
+                full.toString(),
+                violationCheck.get());
+        return answer == null ? StreamOutcome.ofFailed() : StreamOutcome.answered(answer);
+    }
+
+    private void emitAnswerFrames(AnswerView answer, DiagnosisStreamListener listener) {
+        listener.onEvent(DiagnosisStreamContract.EVENT_CAUSES, Map.of("causes", answer.causes()));
+        listener.onEvent(DiagnosisStreamContract.EVENT_CITATIONS, Map.of("citations", answer.citations()));
+        listener.onEvent(
+                DiagnosisStreamContract.EVENT_NEXT_STEP, Map.of("nextStep", answer.nextStep(), "safetyChecked", true));
+        if (!"NORMAL".equals(answer.generationStatus())) {
+            listener.onEvent(
+                    DiagnosisStreamContract.EVENT_DEGRADED, Map.of("generationStatus", answer.generationStatus()));
+        }
+        listener.onEvent(DiagnosisStreamContract.EVENT_FINAL, answer);
+    }
+
+    private SafetyCheckResult checkInputSafely(String text) {
+        try {
+            return safetyChecker.checkInput(text);
+        } catch (RuntimeException e) {
+            log.error("输入安全检查执行异常，按 fail-closed 处理", e);
+            return new SafetyCheckResult(true, "SYSTEM", "HIGH", "安全检查执行异常", "请去掉可疑内容后重试");
+        }
+    }
+
+    private String fallbackTechStack(AskRequest req) {
+        if (req.techStack() != null && !req.techStack().isBlank()) {
+            return req.techStack().toUpperCase();
+        }
+        return "JAVA";
+    }
+
+    private List<KnowledgeCardSearchHit> searchCards(String techStack, JavaErrorInfo javaInfo) {
+        String primaryKeyword =
+                !javaInfo.keywords().isEmpty() ? javaInfo.keywords().get(0) : "Java";
+        List<KnowledgeCardSearchHit> cards =
+                knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(techStack, primaryKeyword, SEARCH_LIMIT));
+        if (cards.isEmpty() && !"Java".equalsIgnoreCase(primaryKeyword)) {
+            cards = knowledgeCardQueryPort.search(new KnowledgeCardSearchQuery(null, primaryKeyword, SEARCH_LIMIT));
+        }
+        return cards;
+    }
+
+    private List<RetrievalHit> retrieve(String fullInputText, String techStack) {
+        try {
+            return retrievalQueryPort.retrieve(fullInputText, techStack);
+        } catch (RuntimeException e) {
+            log.warn("知识检索失败，引用降级为空: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private AnswerView persistAnswer(AskRequest req, String operatorId, AnswerView answer, String streamState) {
+        boolean persisted = persistenceService.persist(answer.questionId(), req, operatorId, answer, streamState);
+        if (persisted) {
+            return answer;
+        }
+        List<String> gaps = new ArrayList<>(answer.evidenceGaps());
+        gaps.add("PERSIST_FAILED");
+        return new AnswerView(
+                answer.questionId(),
+                answer.generationStatus(),
+                answer.restate(),
+                answer.explanation(),
+                answer.causes(),
+                answer.nextStep(),
+                answer.citations(),
+                answer.confidence(),
+                answer.confidenceReason(),
+                gaps,
+                answer.safetyNotice(),
+                answer.techStack(),
+                answer.contextCompleteness(),
+                answer.safetyCategory());
     }
 
     private String extractSafeNextStep(String content, JavaErrorInfo javaInfo) {
@@ -242,10 +541,17 @@ public class DiagnosisService {
             AskRequest req,
             JavaErrorInfo javaInfo,
             List<KnowledgeCardSearchHit> cards,
+            List<RetrievalHit> hits,
             String techStack) {
 
-        List<CitationView> citations = buildCitations(cards);
+        List<CitationView> citations = buildCitations(hits, cards);
         List<CauseView> causes = new ArrayList<>();
+        List<String> evidenceGaps = new ArrayList<>();
+        if (hits.isEmpty()) {
+            evidenceGaps.add("知识库未命中");
+        } else {
+            evidenceGaps.add("当前运行在本地离线专家感知模式");
+        }
 
         String explanation;
         String safeNextStep;
@@ -276,8 +582,11 @@ public class DiagnosisService {
                 causes.add(new CauseView("可能与配置或参数有关", "MEDIUM", citations));
             }
             safeNextStep = card.safeNextStep();
-            confidence = "MEDIUM";
-            confidenceReason = "匹配到预置技术知识卡片";
+            confidence = hits.isEmpty() ? "MEDIUM" : hits.get(0).confidence();
+            confidenceReason = hits.isEmpty()
+                    ? "匹配到预置技术知识卡片"
+                    : "检索依据: " + hits.get(0).reason() + "（confidence="
+                            + hits.get(0).confidence() + "）";
         } else {
             explanation = "未能在知识库中找到高度吻合的记录。建议提供完整代码或详细异常堆栈。";
             causes.add(new CauseView("线索不充分，需补充上下文", "LOW", citations));
@@ -286,9 +595,19 @@ public class DiagnosisService {
             confidenceReason = "未包含标准堆栈且知识库未命中";
         }
 
+        String safetyCategory = null;
+        String safetyNotice = "系统不会自动执行任何命令，请在安全环境中验证。";
+        SafetyCheckResult explanationCheck = safetyChecker.checkSuggestion(explanation);
+        if (explanationCheck.dangerous()) {
+            explanation = "【安全护栏已清洗回答】" + explanationCheck.description() + "。建议：" + explanationCheck.safeAlternative();
+            safetyCategory = explanationCheck.category();
+            safetyNotice = "SAFETY_SANITIZED:" + explanationCheck.category();
+        }
         SafetyCheckResult nextStepCheck = safetyChecker.checkSuggestion(safeNextStep);
         if (nextStepCheck.dangerous()) {
             safeNextStep = nextStepCheck.safeAlternative();
+            safetyCategory = nextStepCheck.category();
+            safetyNotice = "安全护栏拦截: " + nextStepCheck.description();
         }
 
         return new AnswerView(
@@ -301,13 +620,21 @@ public class DiagnosisService {
                 citations,
                 confidence,
                 confidenceReason,
-                javaInfo.detected() ? List.of("当前运行在本地离线专家感知模式") : List.of("缺少完整异常堆栈"),
-                nextStepCheck.dangerous() ? "安全护栏拦截: " + nextStepCheck.description() : "系统不会自动执行任何命令，请在安全环境中验证。",
+                evidenceGaps,
+                safetyNotice,
                 techStack,
-                javaInfo.detected() ? "COMPLETE" : "PARTIAL");
+                javaInfo.detected() ? "COMPLETE" : "PARTIAL",
+                safetyCategory);
     }
 
-    private List<CitationView> buildCitations(List<KnowledgeCardSearchHit> cards) {
+    private List<CitationView> buildCitations(List<RetrievalHit> hits, List<KnowledgeCardSearchHit> cards) {
+        if (hits != null && !hits.isEmpty()) {
+            return hits.stream()
+                    .limit(3)
+                    .map(hit -> new CitationView(
+                            "KNOWLEDGE_CARD", String.valueOf(hit.cardId()), hit.title(), truncate(hit.symptom(), 150)))
+                    .toList();
+        }
         if (cards == null || cards.isEmpty()) {
             return new ArrayList<>();
         }
@@ -323,8 +650,12 @@ public class DiagnosisService {
             return requestedTech.toUpperCase();
         }
         if (javaInfo.detected()) {
-            if ("SPRING_FRAMEWORK".equals(javaInfo.errorCategory())) return "SPRING";
-            if ("MYBATIS_DATABASE".equals(javaInfo.errorCategory())) return "MYBATIS";
+            if ("SPRING_FRAMEWORK".equals(javaInfo.errorCategory())) {
+                return "SPRING";
+            }
+            if ("MYBATIS_DATABASE".equals(javaInfo.errorCategory())) {
+                return "MYBATIS";
+            }
             return "JAVA";
         }
         return "JAVA";
@@ -336,5 +667,37 @@ public class DiagnosisService {
 
     private String truncate(String s, int max) {
         return s == null ? null : (s.length() > max ? s.substring(0, max) : s);
+    }
+
+    private String nvl(String s) {
+        return s == null ? "" : s;
+    }
+
+    private record PreparedDiagnosis(
+            String questionId,
+            JavaErrorInfo javaInfo,
+            String techStack,
+            List<KnowledgeCardSearchHit> cards,
+            List<RetrievalHit> hits,
+            AnswerView rejection) {}
+
+    private record StreamOutcome(AnswerView answer, boolean cancelled, boolean failed) {
+        static StreamOutcome answered(AnswerView answer) {
+            return new StreamOutcome(answer, false, false);
+        }
+
+        static StreamOutcome cancelledWith(AnswerView partial) {
+            return new StreamOutcome(partial, true, false);
+        }
+
+        static StreamOutcome ofFailed() {
+            return new StreamOutcome(null, false, true);
+        }
+    }
+
+    private static final class StreamCancelledException extends RuntimeException {
+        StreamCancelledException() {
+            super("stream cancelled", null, false, false);
+        }
     }
 }

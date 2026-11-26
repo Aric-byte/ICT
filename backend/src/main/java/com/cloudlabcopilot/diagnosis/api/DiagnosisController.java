@@ -4,8 +4,16 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,96 +22,118 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.cloudlabcopilot.common.response.ApiResponse;
+import com.cloudlabcopilot.common.security.CurrentOperator;
+import com.cloudlabcopilot.common.security.OperatorPrincipal;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
 import com.cloudlabcopilot.diagnosis.application.DiagnosisService;
 import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
+import com.cloudlabcopilot.diagnosis.domain.port.DiagnosisStreamListener;
 
 @RestController
 @RequestMapping("/api/v1/diagnosis")
 public class DiagnosisController {
 
-    private static final int CHUNK_MAX = 150;
-
     private final DiagnosisService service;
     private final Optional<ChatProviderPort> chatProvider;
+    private final ThreadPoolTaskExecutor streamExecutor;
 
-    public DiagnosisController(DiagnosisService service, Optional<ChatProviderPort> chatProvider) {
+    public DiagnosisController(
+            DiagnosisService service,
+            Optional<ChatProviderPort> chatProvider,
+            @Qualifier("diagnosisStreamExecutor") ThreadPoolTaskExecutor streamExecutor) {
         this.service = service;
         this.chatProvider = chatProvider;
+        this.streamExecutor = streamExecutor;
     }
 
     /**
      * 同步问答诊断接口
      */
     @PostMapping("/questions")
-    public ApiResponse<AnswerView> ask(@RequestBody AskRequest req) {
-        return ApiResponse.success(service.ask(req));
+    public ApiResponse<AnswerView> ask(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
+        return ApiResponse.success(service.ask(req, op.operatorId()));
     }
 
     /**
-     * SSE 实时流式诊断接口（支持前端打字机效果）
+     * SSE 实时流式诊断接口：异步执行 + 心跳 + 断连取消，首帧同步下发 stream_version。
      */
     @PostMapping(value = "/questions/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter stream(@RequestBody AskRequest req) {
+    public SseEmitter stream(@RequestBody AskRequest req, @CurrentOperator OperatorPrincipal op) {
         SseEmitter emitter = new SseEmitter(60000L);
-        int[] seq = {0};
+        AtomicInteger seq = new AtomicInteger(0);
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "diag-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+        emitter.onCompletion(() -> {
+            cancelled.set(true);
+            heartbeat.shutdownNow();
+        });
+        emitter.onTimeout(() -> {
+            cancelled.set(true);
+            heartbeat.shutdownNow();
+            emitter.complete();
+        });
+        emitter.onError(e -> {
+            cancelled.set(true);
+            heartbeat.shutdownNow();
+        });
+
         try {
-            AnswerView answer = service.ask(req);
             send(
                     emitter,
                     seq,
                     DiagnosisStreamContract.EVENT_STREAM_VERSION,
                     Map.of("streamVersion", DiagnosisStreamContract.VERSION));
-            send(
-                    emitter,
-                    seq,
-                    DiagnosisStreamContract.EVENT_CONTEXT,
-                    Map.of(
-                            "techStack", nvl(answer.techStack()),
-                            "contextCompleteness", nvl(answer.contextCompleteness())));
-            send(emitter, seq, DiagnosisStreamContract.EVENT_RESTATE, Map.of("restate", nvl(answer.restate())));
+        } catch (IOException e) {
+            cancelled.set(true);
+            emitter.completeWithError(e);
+            heartbeat.shutdownNow();
+            return emitter;
+        }
 
-            String explanation = nvl(answer.explanation());
-            for (int i = 0; i < explanation.length(); i += CHUNK_MAX) {
-                String delta = explanation.substring(i, Math.min(i + CHUNK_MAX, explanation.length()));
-                send(
-                        emitter,
-                        seq,
-                        DiagnosisStreamContract.EVENT_CHUNK,
-                        Map.of("section", "EXPLANATION", "delta", delta));
-            }
+        heartbeat.scheduleAtFixedRate(
+                () -> {
+                    if (cancelled.get()) {
+                        return;
+                    }
+                    try {
+                        emitter.send(SseEmitter.event().comment("heartbeat"));
+                    } catch (Exception e) {
+                        cancelled.set(true);
+                    }
+                },
+                15000,
+                15000,
+                TimeUnit.MILLISECONDS);
 
-            send(emitter, seq, DiagnosisStreamContract.EVENT_CAUSES, Map.of("causes", answer.causes()));
-            send(emitter, seq, DiagnosisStreamContract.EVENT_CITATIONS, Map.of("citations", answer.citations()));
-            send(
-                    emitter,
-                    seq,
-                    DiagnosisStreamContract.EVENT_NEXT_STEP,
-                    Map.of("nextStep", answer.nextStep(), "safetyChecked", true));
-
-            if (!"NORMAL".equals(answer.generationStatus())) {
-                send(
-                        emitter,
-                        seq,
-                        DiagnosisStreamContract.EVENT_DEGRADED,
-                        Map.of("generationStatus", answer.generationStatus()));
-            }
-
-            send(emitter, seq, DiagnosisStreamContract.EVENT_FINAL, answer);
-            emitter.complete();
-        } catch (Exception e) {
+        try {
+            streamExecutor.execute(() -> {
+                DiagnosisStreamListener listener = new SseListener(emitter, seq, cancelled);
+                try {
+                    service.askStreaming(req, op.operatorId(), listener);
+                } catch (Exception e) {
+                    listener.onError(e);
+                } finally {
+                    heartbeat.shutdownNow();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            heartbeat.shutdownNow();
             try {
                 send(
                         emitter,
                         seq,
                         DiagnosisStreamContract.EVENT_ERROR,
-                        Map.of("message", e.getMessage() == null ? "stream error" : e.getMessage()));
-            } catch (Exception ignored) {
-                // ignore send failure
+                        Map.of("message", "流式并发已达上限，请稍后重试", "errorCode", "DIAGNOSIS_STREAM_LIMIT_REACHED"));
+            } catch (IOException ignored) {
+                // 客户端已断开
             }
-            emitter.completeWithError(e);
+            emitter.complete();
         }
         return emitter;
     }
@@ -139,17 +169,76 @@ public class DiagnosisController {
                 isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）"));
     }
 
-    private void send(SseEmitter emitter, int[] seq, String name, Object data) throws IOException {
-        seq[0]++;
+    private void send(SseEmitter emitter, AtomicInteger seq, String name, Object data) throws IOException {
+        int current = seq.incrementAndGet();
         Map<String, Object> payload = new HashMap<>();
-        payload.put("seq", seq[0]);
+        payload.put("seq", current);
         payload.put("streamVersion", DiagnosisStreamContract.VERSION);
         payload.put("event", name);
         payload.put("data", data);
         emitter.send(SseEmitter.event().name(name).data(payload));
     }
 
-    private String nvl(String s) {
-        return s == null ? "" : s;
+    private final class SseListener implements DiagnosisStreamListener {
+
+        private final SseEmitter emitter;
+        private final AtomicInteger seq;
+        private final AtomicBoolean cancelled;
+
+        private SseListener(SseEmitter emitter, AtomicInteger seq, AtomicBoolean cancelled) {
+            this.emitter = emitter;
+            this.seq = seq;
+            this.cancelled = cancelled;
+        }
+
+        @Override
+        public void onEvent(String name, Object payload) {
+            if (cancelled.get()) {
+                return;
+            }
+            try {
+                send(emitter, seq, name, payload);
+            } catch (IOException e) {
+                cancelled.set(true);
+            }
+        }
+
+        @Override
+        public void onDelta(String section, String text) {
+            onEvent(DiagnosisStreamContract.EVENT_CHUNK, Map.of("section", section, "delta", text));
+        }
+
+        @Override
+        public void onComplete() {
+            if (!cancelled.get()) {
+                emitter.complete();
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            if (cancelled.get()) {
+                return;
+            }
+            try {
+                send(
+                        emitter,
+                        seq,
+                        DiagnosisStreamContract.EVENT_ERROR,
+                        Map.of(
+                                "message",
+                                error.getMessage() == null ? "stream error" : error.getMessage(),
+                                "errorCode",
+                                "STREAM_FAILED"));
+            } catch (IOException ignored) {
+                // 客户端已断开
+            }
+            emitter.complete();
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancelled.get();
+        }
     }
 }

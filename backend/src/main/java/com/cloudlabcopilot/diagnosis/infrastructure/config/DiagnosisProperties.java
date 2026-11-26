@@ -3,6 +3,8 @@ package com.cloudlabcopilot.diagnosis.infrastructure.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
+
 import lombok.Data;
 
 @Data
@@ -22,7 +24,7 @@ public class DiagnosisProperties {
 
     @Data
     public static class Stream {
-        private String version = "1.0";
+        private String version = DiagnosisStreamContract.VERSION;
         private int heartbeatMs = 15000;
         private int chunkMaxChars = 200;
         private int connectTimeoutMs = 2000;

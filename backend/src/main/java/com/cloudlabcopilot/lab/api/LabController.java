@@ -16,7 +16,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.common.security.CurrentOperator;
+import com.cloudlabcopilot.common.security.OperatorGuard;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
+import com.cloudlabcopilot.common.validation.EnumValueParser;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.CreateLabRequest;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.LabDetailView;
 import com.cloudlabcopilot.lab.api.dto.LabDtos.LabSummaryView;
@@ -55,12 +57,13 @@ public class LabController {
     @PostMapping
     public ApiResponse<LabSummaryView> create(
             @Valid @RequestBody CreateLabRequest req, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         LabDefinition input = LabDefinition.builder()
                 .labCode(req.labCode())
                 .name(req.name())
-                .techStack(TechStack.valueOf(req.techStack()))
+                .techStack(EnumValueParser.parse(TechStack.class, req.techStack(), "techStack"))
                 .customTechStack(req.customTechStack())
-                .difficulty(Difficulty.valueOf(req.difficulty()))
+                .difficulty(EnumValueParser.parse(Difficulty.class, req.difficulty(), "difficulty"))
                 .objective(req.objective())
                 .estimatedMinutes(req.estimatedMinutes())
                 .tags(req.tags())
@@ -75,11 +78,12 @@ public class LabController {
             @PathVariable String labCode,
             @Valid @RequestBody UpdateLabRequest req,
             @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         LabDefinition input = LabDefinition.builder()
                 .name(req.name())
-                .techStack(TechStack.valueOf(req.techStack()))
+                .techStack(EnumValueParser.parse(TechStack.class, req.techStack(), "techStack"))
                 .customTechStack(req.customTechStack())
-                .difficulty(Difficulty.valueOf(req.difficulty()))
+                .difficulty(EnumValueParser.parse(Difficulty.class, req.difficulty(), "difficulty"))
                 .objective(req.objective())
                 .estimatedMinutes(req.estimatedMinutes())
                 .tags(req.tags())
@@ -92,6 +96,7 @@ public class LabController {
 
     @DeleteMapping("/{labCode}")
     public ApiResponse<Void> delete(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         commandService.deleteLab(labCode, op.operatorId());
         return ApiResponse.success();
     }
@@ -101,6 +106,7 @@ public class LabController {
             @PathVariable String labCode,
             @Valid @RequestBody SaveStepsRequest req,
             @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         List<LabStep> steps = req.steps().stream()
                 .map(s -> LabStep.builder()
                         .stepNo(s.stepNo())
@@ -125,11 +131,12 @@ public class LabController {
             @PathVariable String labCode,
             @Valid @RequestBody SavePreconditionsRequest req,
             @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         List<Precondition> list = req.preconditions().stream()
                 .map(p -> Precondition.builder()
                         .sortNo(p.sortNo())
-                        .type(PreconditionType.valueOf(p.type()))
-                        .level(PreconditionLevel.valueOf(p.level()))
+                        .type(EnumValueParser.parse(PreconditionType.class, p.type(), "type"))
+                        .level(EnumValueParser.parse(PreconditionLevel.class, p.level(), "level"))
                         .description(p.description())
                         .checkMode("SELF_CONFIRM")
                         .build())
@@ -146,12 +153,14 @@ public class LabController {
 
     @PostMapping("/{labCode}/publish")
     public ApiResponse<Void> publish(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         commandService.publish(labCode, op.operatorId());
         return ApiResponse.success();
     }
 
     @PostMapping("/{labCode}/unpublish")
     public ApiResponse<Void> unpublish(@PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         commandService.unpublish(labCode, op.operatorId());
         return ApiResponse.success();
     }
@@ -161,6 +170,7 @@ public class LabController {
             @PathVariable String labCode,
             @Valid @RequestBody SwitchVersionRequest req,
             @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         commandService.switchEffectiveVersion(labCode, req.versionNo(), op.operatorId());
         return ApiResponse.success();
     }
@@ -181,13 +191,15 @@ public class LabController {
     }
 
     @GetMapping("/{labCode}/start-eligibility")
-    public ApiResponse<StartEligibilityView> eligibility(@PathVariable String labCode) {
-        return ApiResponse.success(queryService.checkEligibility(labCode));
+    public ApiResponse<StartEligibilityView> eligibility(
+            @PathVariable String labCode, @CurrentOperator OperatorPrincipal op) {
+        return ApiResponse.success(queryService.checkEligibility(labCode, op.operatorId()));
     }
 
     @PostMapping("/{labCode}/versions/{versionNo}/archive")
     public ApiResponse<Void> archiveVersion(
             @PathVariable String labCode, @PathVariable int versionNo, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         commandService.archiveVersion(labCode, versionNo, op.operatorId());
         return ApiResponse.success();
     }

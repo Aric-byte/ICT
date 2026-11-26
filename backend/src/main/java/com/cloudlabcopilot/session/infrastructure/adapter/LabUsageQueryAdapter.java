@@ -23,4 +23,9 @@ public class LabUsageQueryAdapter implements LabUsageQueryPort {
     public long countActiveSessionsByVersion(Long labId, int versionNo) {
         return sessionMapper.countActiveByVersion(labId, versionNo);
     }
+
+    @Override
+    public String findActiveSessionId(Long labId, String operatorId) {
+        return sessionMapper.findActiveSessionId(labId, operatorId);
+    }
 }

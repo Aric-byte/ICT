@@ -69,4 +69,37 @@ class SafetyCheckerTest {
         assertThat(r.category()).isEqualTo("JAVA_EXIT");
         assertThat(r.riskLevel()).isEqualTo("HIGH");
     }
+
+    @Test
+    @DisplayName("输入中的 JAVA_EXEC 也会被拦截")
+    void inputJavaExecRejected() {
+        SafetyCheckResult r = checker.checkInput("我执行了 Runtime.getRuntime().exec(\"ls\") 后报错");
+        assertThat(r.dangerous()).isTrue();
+        assertThat(r.category()).isEqualTo("JAVA_EXEC");
+        assertThat(r.safeAlternative()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("系统级命令判为 SYSTEM")
+    void systemShutdownRejected() {
+        SafetyCheckResult r = checker.checkInput("shutdown -h now 会怎样");
+        assertThat(r.dangerous()).isTrue();
+        assertThat(r.category()).isEqualTo("SYSTEM");
+    }
+
+    @Test
+    @DisplayName("DROP TABLE 在输入侧同样拦截")
+    void inputDropRejected() {
+        SafetyCheckResult r = checker.checkInput("我准备 DROP TABLE t_user");
+        assertThat(r.dangerous()).isTrue();
+        assertThat(r.category()).isEqualTo("DROP");
+    }
+
+    @Test
+    @DisplayName("普通排错建议不判危险")
+    void safeSuggestionNotDangerous() {
+        SafetyCheckResult r = checker.checkSuggestion("检查 application.yml 中数据源账号配置，并补充 WHERE 条件后重试");
+        assertThat(r.dangerous()).isFalse();
+        assertThat(r.safeAlternative()).isNull();
+    }
 }

@@ -1,5 +1,7 @@
 package com.cloudlabcopilot.session.infrastructure.mapper;
 
+import java.util.List;
+
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -32,4 +34,12 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
     @Select("SELECT COUNT(*) FROM lab_session WHERE lab_id = #{labId} AND version_no = #{versionNo} "
             + "AND status IN ('IN_PROGRESS','PAUSED')")
     long countActiveByVersion(@Param("labId") Long labId, @Param("versionNo") int versionNo);
+
+    @Select("SELECT session_id FROM lab_session WHERE lab_id = #{labId} AND operator_id = #{operatorId} "
+            + "AND status IN ('IN_PROGRESS','PAUSED') ORDER BY last_active_at DESC LIMIT 1")
+    String findActiveSessionId(@Param("labId") Long labId, @Param("operatorId") String operatorId);
+
+    @Select("SELECT s.* FROM lab_session s JOIN lab_definition l ON l.id = s.lab_id "
+            + "WHERE l.owner_id = #{operatorId} ORDER BY s.started_at DESC LIMIT 100")
+    List<SessionEntity> selectForTeachingByOwner(@Param("operatorId") String operatorId);
 }

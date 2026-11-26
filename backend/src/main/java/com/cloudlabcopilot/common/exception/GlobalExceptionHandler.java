@@ -1,5 +1,8 @@
 package com.cloudlabcopilot.common.exception;
 
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import jakarta.validation.ConstraintViolationException;
@@ -26,6 +29,8 @@ import com.cloudlabcopilot.common.response.ResultCode;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private static final Pattern CONSTRAINT_PATTERN = Pattern.compile("(uk_[a-z0-9_]+|ck_[a-z0-9_]+|lab_code)");
 
     private String traceId() {
         String t = MDC.get(AppConstants.TRACE_ID_MDC_KEY);
@@ -95,11 +100,40 @@ public class GlobalExceptionHandler {
     public ApiResponse<Void> handleDataIntegrity(DataIntegrityViolationException e) {
         String cause =
                 e.getMostSpecificCause() == null ? "" : e.getMostSpecificCause().getMessage();
-        log.warn("数据完整性冲突: {}", cause);
-        String lower = cause == null ? "" : cause.toLowerCase();
-        if (lower.contains("unique") || lower.contains("duplicate") || lower.contains("uk_")) {
+        String lower = cause == null ? "" : cause.toLowerCase(Locale.ROOT);
+        String constraint = constraintName(lower);
+        log.warn("数据完整性冲突: constraint={}", constraint);
+        if (lower.contains("uk_session_active")) {
+            return withTrace(ApiResponse.error(ErrorCode.ACTIVE_SESSION_EXISTS));
+        }
+        if (lower.contains("lab_code")) {
             return withTrace(ApiResponse.error(ErrorCode.LAB_CODE_CONFLICT));
         }
+        if (lower.contains("uk_knowledge_card_source") || lower.contains("uk_question_idem")) {
+            return withTrace(ApiResponse.error(ErrorCode.RESOURCE_CONFLICT));
+        }
+        if (lower.contains("ck_")) {
+            return withTrace(ApiResponse.error(ErrorCode.INVALID_PARAMETER));
+        }
+        if (lower.contains("uk_lab_version_no")
+                || lower.contains("uk_lab_step_no")
+                || lower.contains("uk_lab_precondition_sort")) {
+            return withTrace(ApiResponse.error(ErrorCode.CONCURRENT_MODIFICATION));
+        }
+        if (lower.contains("unique") || lower.contains("duplicate")) {
+            return withTrace(ApiResponse.error(ErrorCode.RESOURCE_CONFLICT));
+        }
+        return withTrace(ApiResponse.error(ErrorCode.INVALID_PARAMETER));
+    }
+
+    private String constraintName(String lower) {
+        Matcher matcher = CONSTRAINT_PATTERN.matcher(lower);
+        return matcher.find() ? matcher.group(1) : "unclassified";
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ApiResponse<Void> handleIllegalArgument(IllegalArgumentException e) {
+        log.warn("非法参数: {}", e.getMessage());
         return withTrace(ApiResponse.error(ErrorCode.INVALID_PARAMETER));
     }
 

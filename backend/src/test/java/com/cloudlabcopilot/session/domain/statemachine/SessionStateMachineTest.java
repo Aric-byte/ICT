@@ -49,4 +49,26 @@ class SessionStateMachineTest {
         assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.SESSION_ABANDONED))
                 .isEqualTo(SessionStatus.ABANDONED);
     }
+
+    @Test
+    @DisplayName("暂停态不可回退步骤")
+    void rollbackBlockedWhenPaused() {
+        assertThatThrownBy(() -> machine.resolve(SessionStatus.PAUSED, EventType.STEP_ROLLED_BACK))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("合法全路径逐条断言")
+    void fullLegalPath() {
+        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.STEP_COMPLETED))
+                .isEqualTo(SessionStatus.IN_PROGRESS);
+        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.STEP_ROLLED_BACK))
+                .isEqualTo(SessionStatus.IN_PROGRESS);
+        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.PAUSED)).isEqualTo(SessionStatus.PAUSED);
+        assertThat(machine.resolve(SessionStatus.PAUSED, EventType.RESUMED)).isEqualTo(SessionStatus.IN_PROGRESS);
+        assertThat(machine.resolve(SessionStatus.IN_PROGRESS, EventType.SESSION_COMPLETED))
+                .isEqualTo(SessionStatus.COMPLETED);
+        assertThat(machine.resolve(SessionStatus.PAUSED, EventType.SESSION_ABANDONED))
+                .isEqualTo(SessionStatus.ABANDONED);
+    }
 }

@@ -8,16 +8,23 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
+import com.cloudlabcopilot.common.security.SensitiveContentDetector;
 import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisQuestionEntity;
 import com.cloudlabcopilot.diagnosis.infrastructure.mapper.DiagnosisQuestionMapper;
 
 @Service
 public class RetentionExportService {
 
-    private final DiagnosisQuestionMapper questionMapper;
+    private static final int MAX_LIMIT = 1000;
+    private static final int MAX_CELL_LENGTH = 200;
 
-    public RetentionExportService(DiagnosisQuestionMapper questionMapper) {
+    private final DiagnosisQuestionMapper questionMapper;
+    private final SensitiveContentDetector sensitiveContentDetector;
+
+    public RetentionExportService(
+            DiagnosisQuestionMapper questionMapper, SensitiveContentDetector sensitiveContentDetector) {
         this.questionMapper = questionMapper;
+        this.sensitiveContentDetector = sensitiveContentDetector;
     }
 
     @Transactional
@@ -26,30 +33,49 @@ public class RetentionExportService {
                 .lt(DiagnosisQuestionEntity::getRetentionExpireAt, OffsetDateTime.now()));
     }
 
-    public String exportCsv(String operatorId, int limit) {
-        int max = Math.max(1, Math.min(limit, 1000));
+    public ExportResult export(String operatorId, int limit) {
+        int max = Math.max(1, Math.min(limit, MAX_LIMIT));
+        Long total = questionMapper.selectCount(new LambdaQueryWrapper<DiagnosisQuestionEntity>()
+                .eq(DiagnosisQuestionEntity::getOperatorId, operatorId));
         List<DiagnosisQuestionEntity> list = questionMapper.selectList(new LambdaQueryWrapper<DiagnosisQuestionEntity>()
                 .eq(DiagnosisQuestionEntity::getOperatorId, operatorId)
                 .orderByDesc(DiagnosisQuestionEntity::getCreatedAt)
                 .last("limit " + max));
+        boolean truncated = total != null && total > max;
+
         StringBuilder sb = new StringBuilder("questionId,threadId,techStack,questionText,createdAt\n");
         for (DiagnosisQuestionEntity q : list) {
-            sb.append(q.getQuestionId())
+            sb.append(cell(q.getQuestionId()))
                     .append(',')
-                    .append(q.getThreadId() == null ? "" : q.getThreadId())
+                    .append(cell(q.getThreadId()))
                     .append(',')
-                    .append(q.getTechStack() == null ? "" : q.getTechStack())
+                    .append(cell(q.getTechStack()))
                     .append(',')
-                    .append('"')
-                    .append(
-                            q.getQuestionText() == null
-                                    ? ""
-                                    : q.getQuestionText().replace("\"", "\"\""))
-                    .append('"')
+                    .append(cell(q.getQuestionText()))
                     .append(',')
-                    .append(q.getCreatedAt())
+                    .append(cell(
+                            q.getCreatedAt() == null ? "" : q.getCreatedAt().toString()))
                     .append('\n');
         }
-        return sb.toString();
+        int totalCount = total == null ? 0 : total.intValue();
+        return new ExportResult(sb.toString(), truncated, totalCount);
+    }
+
+    public String exportCsv(String operatorId, int limit) {
+        return export(operatorId, limit).content();
+    }
+
+    private String cell(String value) {
+        String sanitized = value == null ? "" : value;
+        sanitized = sanitized.replace("\r", " ").replace("\n", " ");
+        if (sensitiveContentDetector.detect(sanitized).hit()) {
+            sanitized = "[REDACTED]";
+        }
+        sanitized = sanitized.replace("\"", "\"\"");
+        String trimmed = sanitized.strip();
+        if (!trimmed.isEmpty() && "=+-@".indexOf(trimmed.charAt(0)) >= 0) {
+            sanitized = "'" + sanitized;
+        }
+        return sanitized.length() > MAX_CELL_LENGTH ? sanitized.substring(0, MAX_CELL_LENGTH) : sanitized;
     }
 }

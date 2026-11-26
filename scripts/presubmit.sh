@@ -23,16 +23,36 @@ step "Secrets Guard"
 if git -C "$ROOT" ls-files --error-unmatch .env >/dev/null 2>&1; then
   echo "FAILED: .env 已被版本跟踪"; exit 1
 fi
-ASSIGN_HITS="$(git -C "$ROOT" grep -n -I -E '^[[:space:]]*(DB_PASSWORD|MAAS_API_KEY|HW_SK)[[:space:]]*=[[:space:]]*[^[:space:]]{6,}' -- ':!*.example' ':!.codeartsdoer' 2>/dev/null | grep -v -E 'your[_-]|<|placeholder|xxxx' || true)"
-if [ -n "$ASSIGN_HITS" ]; then
-  echo "$ASSIGN_HITS"
-  echo "FAILED: 疑似明文凭据"; exit 1
-fi
-XML_HITS="$(git -C "$ROOT" grep -n -I -E 'name="(DB_PASSWORD|MAAS_API_KEY|HW_SK)"[[:space:]]+value="[^"]{6,}"' -- ':!*.example' ':!.codeartsdoer' 2>/dev/null | grep -v -E 'your[_-]|<|placeholder|xxxx|\$\{' || true)"
-if [ -n "$XML_HITS" ]; then
-  echo "$XML_HITS"
-  echo "FAILED: 运行配置中存在明文凭据"; exit 1
-fi
+
+# 统一扫描入口：0=命中、1=无命中、>=2=扫描错误；只输出文件:行号:规则名，不回显命中内容
+scan_secret() {
+  local rule="$1" pattern="$2" ignore="$3"
+  shift 3
+  local out rc filtered
+  out="$(git --no-pager -c core.fsmonitor=false -C "$ROOT" grep -n -I -E "$pattern" -- "$@" 2>/dev/null)" && rc=0 || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    return 0
+  fi
+  if [ "$rc" -ge 2 ]; then
+    echo "FAILED: $rule 扫描错误（git grep exit $rc）"
+    return 1
+  fi
+  filtered="$(printf '%s\n' "$out" | grep -vE "$ignore" || true)"
+  if [ -z "$filtered" ]; then
+    return 0
+  fi
+  printf '%s\n' "$filtered" | awk -v rule="$rule" -F: '{ print $1 ":" $2 ":" rule }'
+  echo "FAILED: $rule 命中疑似明文凭据"
+  return 1
+}
+
+ASSIGN_PATTERN='^[[:space:]]*(export[[:space:]]+)?(TEST_DB_PASSWORD|DB_PASSWORD|REDIS_PASSWORD|MAAS_API_KEY|HW_SK)[[:space:]]*=[[:space:]]*[^[:space:]]{6,}'
+XML_PATTERN='name="(DB_PASSWORD|MAAS_API_KEY|HW_SK)"[[:space:]]+value="[^"]{6,}"'
+YAML_PATTERN='^[[:space:]]*[A-Za-z0-9_.-]*(password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|credential|ak|sk)[A-Za-z0-9_.-]*[[:space:]]*:[[:space:]]*\$\{[^:}${]+:[^}${]*[^}${[:space:]][^}${]*\}'
+
+scan_secret "ASSIGNMENT_CREDENTIAL" "$ASSIGN_PATTERN" 'your[_-]|<|placeholder|xxxx|\$\{' ':!*.example' ':!.codeartsdoer/**' || exit 1
+scan_secret "XML_CREDENTIAL" "$XML_PATTERN" 'your[_-]|<|placeholder|xxxx|\$\{' ':!*.example' ':!.codeartsdoer/**' || exit 1
+scan_secret "YAML_CREDENTIAL_DEFAULT" "$YAML_PATTERN" 'your[_-]|<|placeholder|xxxx' '*.yml' '*.yaml' ':!*.example' ':!.codeartsdoer/**' || exit 1
 echo "PASSED: Secrets Guard"
 
 # 集成测试连接本地 PostgreSQL：从 .env 注入进程级环境变量（绝不打印其值）

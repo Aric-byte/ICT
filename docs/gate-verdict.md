@@ -56,7 +56,7 @@ mvn test -B
 用户本机运行方式：
 ```bash
 cd backend
-export TEST_DB_PASSWORD=aric2006
+export TEST_DB_PASSWORD=<your-db-password-here>
 mvn test -Dtest=LabSessionIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 沙箱内因 Maven 测试进程超时/日志不落地，未取得最终 surefire 报告，故如实记为 **PENDING**（不伪造通过）。

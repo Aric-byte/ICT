@@ -1,4 +1,4 @@
-import request from './request'
+import request, { openStream } from './request'
 import type { ApiResponse } from '../types/api'
 
 export interface CitationView {
@@ -51,24 +51,18 @@ export interface StreamHandlers {
     onError?: (err: Error) => void
 }
 
-export async function askStream(
-    question: string,
-    techStack: string | undefined,
-    handlers: StreamHandlers,
-) {
-    const base = import.meta.env.VITE_API_BASE_URL || ''
+/**
+ * 流式诊断问答。
+ *
+ * <p>必须经 request.ts 的 openStream 统一封装；断流但未收到 final 事件时，明确回调错误，避免 UI 永久停留在推理中。
+ */
+export async function askStream(question: string, techStack: string | undefined, handlers: StreamHandlers) {
+    let receivedFinal = false
     try {
-        const resp = await fetch(`${base}/api/v1/diagnosis/questions/stream`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Operator-Id': localStorage.getItem('operatorId') || 'student-1',
-                'X-Operator-Role': localStorage.getItem('operatorRole') || 'STUDENT',
-            },
-            body: JSON.stringify({ question, techStack }),
+        const stream = await openStream('/api/v1/diagnosis/questions/stream', {
+            body: { question, techStack },
         })
-        if (!resp.body) throw new Error('流式响应为空')
-        const reader = resp.body.getReader()
+        const reader = stream.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
         for (; ;) {
@@ -77,14 +71,22 @@ export async function askStream(
             buffer += decoder.decode(value, { stream: true })
             const parts = buffer.split('\n\n')
             buffer = parts.pop() || ''
-            for (const part of parts) parseEvent(part, handlers)
+            for (const part of parts) {
+                if (parseEvent(part, handlers)) receivedFinal = true
+            }
+        }
+        if (buffer.trim() && parseEvent(buffer, handlers)) {
+            receivedFinal = true
+        }
+        if (!receivedFinal) {
+            handlers.onError?.(new Error('流式响应提前结束：未收到最终诊断结论，请重试'))
         }
     } catch (e) {
         handlers.onError?.(e instanceof Error ? e : new Error(String(e)))
     }
 }
 
-function parseEvent(raw: string, handlers: StreamHandlers) {
+function parseEvent(raw: string, handlers: StreamHandlers): boolean {
     const lines = raw.split('\n')
     let event = ''
     let data = ''
@@ -92,7 +94,7 @@ function parseEvent(raw: string, handlers: StreamHandlers) {
         if (line.startsWith('event:')) event = line.substring(6).trim()
         else if (line.startsWith('data:')) data += line.substring(5).trim()
     }
-    if (!event || !data) return
+    if (!event || !data) return false
     try {
         const parsed = JSON.parse(data)
         const payload =
@@ -100,8 +102,12 @@ function parseEvent(raw: string, handlers: StreamHandlers) {
         if (event === 'context') handlers.onContext?.(payload as Record<string, unknown>)
         else if (event === 'chunk') handlers.onChunk?.(payload as { section: string; delta: string })
         else if (event === 'next_step') handlers.onNextStep?.(payload as NextStepView)
-        else if (event === 'final') handlers.onFinal?.(payload as AnswerView)
+        else if (event === 'final') {
+            handlers.onFinal?.(payload as AnswerView)
+            return true
+        }
     } catch {
         // ignore malformed event
     }
+    return false
 }

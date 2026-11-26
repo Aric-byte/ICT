@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,6 +15,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
 import com.cloudlabcopilot.common.response.ErrorCode;
+import com.cloudlabcopilot.common.security.OperatorPrincipal;
+import com.cloudlabcopilot.common.security.SensitiveContentDetector;
 import com.cloudlabcopilot.lab.domain.port.LabSnapshot;
 import com.cloudlabcopilot.lab.domain.port.LabSnapshotQueryPort;
 import com.cloudlabcopilot.session.api.dto.SessionDtos.AbandonRequest;
@@ -35,6 +39,7 @@ import com.cloudlabcopilot.session.infrastructure.converter.SessionConverter;
 import com.cloudlabcopilot.session.infrastructure.entity.EnvironmentItemEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.ExecutionRecordEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.SessionEntity;
+import com.cloudlabcopilot.session.infrastructure.entity.StateSnapshotEntity;
 import com.cloudlabcopilot.session.infrastructure.entity.StepProgressEntity;
 import com.cloudlabcopilot.session.infrastructure.mapper.EnvironmentItemMapper;
 import com.cloudlabcopilot.session.infrastructure.mapper.ExecutionRecordMapper;
@@ -45,7 +50,10 @@ import com.cloudlabcopilot.session.infrastructure.mapper.StepProgressMapper;
 @Service
 public class SessionAppService {
 
+    private static final Logger log = LoggerFactory.getLogger(SessionAppService.class);
+
     private static final int MAX_TEXT_LENGTH = 20000;
+    private static final int MAX_ENV_VALUE_LENGTH = 512;
 
     private final SessionMapper sessionMapper;
     private final StepProgressMapper stepProgressMapper;
@@ -55,6 +63,7 @@ public class SessionAppService {
     private final SessionStateMachine stateMachine;
     private final LabSnapshotQueryPort labSnapshotQueryPort;
     private final EnvironmentItemMapper environmentItemMapper;
+    private final SensitiveContentDetector sensitiveContentDetector;
 
     public SessionAppService(
             SessionMapper sessionMapper,
@@ -64,7 +73,8 @@ public class SessionAppService {
             SessionConverter converter,
             SessionStateMachine stateMachine,
             LabSnapshotQueryPort labSnapshotQueryPort,
-            EnvironmentItemMapper environmentItemMapper) {
+            EnvironmentItemMapper environmentItemMapper,
+            SensitiveContentDetector sensitiveContentDetector) {
         this.sessionMapper = sessionMapper;
         this.stepProgressMapper = stepProgressMapper;
         this.executionRecordMapper = executionRecordMapper;
@@ -73,6 +83,7 @@ public class SessionAppService {
         this.stateMachine = stateMachine;
         this.labSnapshotQueryPort = labSnapshotQueryPort;
         this.environmentItemMapper = environmentItemMapper;
+        this.sensitiveContentDetector = sensitiveContentDetector;
     }
 
     @Transactional
@@ -120,18 +131,23 @@ public class SessionAppService {
                 "会话开始",
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.IN_PROGRESS.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                1,
+                1,
+                false,
+                "IN_PROGRESS",
+                EventType.SESSION_STARTED.name(),
+                operatorId);
         return toView(session, false);
     }
 
     @Transactional
     public SessionView advance(String sessionId, int expectStepNo, String operatorId) {
         ExecutionSession session = loadOwned(sessionId, operatorId);
-        if (session.isTerminal()) {
-            throw new BusinessException(ErrorCode.TERMINAL_SESSION_IMMUTABLE);
-        }
-        if (session.getStatus() == SessionStatus.PAUSED) {
-            throw new BusinessException(ErrorCode.SESSION_PAUSED_CANNOT_ADVANCE);
-        }
+        stateMachine.resolve(session.getStatus(), EventType.STEP_COMPLETED);
         if (expectStepNo > session.getCurrentStepNo()) {
             throw new BusinessException(ErrorCode.STEP_EXPECTATION_AHEAD);
         }
@@ -145,7 +161,7 @@ public class SessionAppService {
         int next = session.getCurrentStepNo() + 1;
         int rows = sessionMapper.casAdvance(sessionId, expectStepNo, isLastStep ? session.getCurrentStepNo() : next);
         if (rows == 0) {
-            return toView(loadOwned(sessionId, operatorId), true);
+            throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION);
         }
         int attempt = nextAttempt(sessionId, expectStepNo);
         StepProgressEntity p = new StepProgressEntity();
@@ -164,13 +180,23 @@ public class SessionAppService {
                 "完成步骤 " + expectStepNo,
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.IN_PROGRESS.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                expectStepNo,
+                isLastStep ? session.getCurrentStepNo() : next,
+                false,
+                "IN_PROGRESS",
+                EventType.STEP_COMPLETED.name(),
+                operatorId);
         if (isLastStep) {
             SessionEntity entity = sessionMapper.selectById(sessionId);
             entity.setStatus(SessionStatus.COMPLETED.name());
             entity.setEndedAt(OffsetDateTime.now());
             entity.setLastActiveAt(OffsetDateTime.now());
             entity.setUpdatedAt(OffsetDateTime.now());
-            sessionMapper.updateById(entity);
+            updateSessionOrThrow(entity);
             appendRecord(
                     sessionId,
                     EventType.SESSION_COMPLETED,
@@ -180,6 +206,16 @@ public class SessionAppService {
                     "会话完成",
                     null,
                     RecordResult.SUCCESS);
+            appendSnapshot(
+                    sessionId,
+                    SessionStatus.IN_PROGRESS.name(),
+                    SessionStatus.COMPLETED.name(),
+                    session.getTotalSteps(),
+                    session.getTotalSteps(),
+                    false,
+                    "COMPLETED",
+                    EventType.SESSION_COMPLETED.name(),
+                    operatorId);
         }
         return toView(loadOwned(sessionId, operatorId), false);
     }
@@ -187,20 +223,19 @@ public class SessionAppService {
     @Transactional
     public SessionView rollback(String sessionId, int expectStepNo, String operatorId) {
         ExecutionSession session = loadOwned(sessionId, operatorId);
-        if (session.isTerminal()) {
-            throw new BusinessException(ErrorCode.TERMINAL_SESSION_IMMUTABLE);
-        }
+        stateMachine.resolve(session.getStatus(), EventType.STEP_ROLLED_BACK);
         if (expectStepNo != session.getCurrentStepNo()) {
             throw new BusinessException(ErrorCode.STEP_EXPECTATION_AHEAD);
         }
         if (session.getCurrentStepNo() <= 1) {
             throw new BusinessException(ErrorCode.STEP_AT_FIRST);
         }
+        int before = session.getCurrentStepNo();
         SessionEntity entity = sessionMapper.selectById(sessionId);
-        entity.setCurrentStepNo(session.getCurrentStepNo() - 1);
+        entity.setCurrentStepNo(before - 1);
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(entity);
         appendRecord(
                 sessionId,
                 EventType.STEP_ROLLED_BACK,
@@ -210,6 +245,16 @@ public class SessionAppService {
                 "回退步骤 " + expectStepNo,
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.IN_PROGRESS.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                before,
+                before - 1,
+                session.isBlockedFlag(),
+                resolveLabel(session),
+                EventType.STEP_ROLLED_BACK.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -234,7 +279,11 @@ public class SessionAppService {
         entity.setBlockReasonCategory(null);
         entity.setPauseReason(reason);
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(
+                entity,
+                new LambdaUpdateWrapper<SessionEntity>()
+                        .eq(SessionEntity::getSessionId, sessionId)
+                        .set(SessionEntity::getBlockReasonCategory, null));
         appendRecord(
                 sessionId,
                 EventType.PAUSED,
@@ -244,6 +293,16 @@ public class SessionAppService {
                 "会话暂停",
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                session.getStatus().name(),
+                SessionStatus.PAUSED.name(),
+                session.getCurrentStepNo(),
+                session.getCurrentStepNo(),
+                false,
+                "PAUSED",
+                EventType.PAUSED.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -256,7 +315,11 @@ public class SessionAppService {
         entity.setPauseReason(null);
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(
+                entity,
+                new LambdaUpdateWrapper<SessionEntity>()
+                        .eq(SessionEntity::getSessionId, sessionId)
+                        .set(SessionEntity::getPauseReason, null));
         appendRecord(
                 sessionId,
                 EventType.RESUMED,
@@ -266,22 +329,36 @@ public class SessionAppService {
                 "会话恢复",
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.PAUSED.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                session.getCurrentStepNo(),
+                session.getCurrentStepNo(),
+                session.isBlockedFlag(),
+                "IN_PROGRESS",
+                EventType.RESUMED.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
     @Transactional
     public SessionView abandon(String sessionId, AbandonRequest req, String operatorId) {
         ExecutionSession session = loadOwned(sessionId, operatorId);
-        if (session.isTerminal()) {
-            throw new BusinessException(ErrorCode.TERMINAL_SESSION_IMMUTABLE);
-        }
+        stateMachine.resolve(session.getStatus(), EventType.SESSION_ABANDONED);
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setStatus(SessionStatus.ABANDONED.name());
         entity.setAbandonReason(req.reason());
         entity.setBlockedFlag(false);
+        entity.setBlockReasonCategory(null);
         entity.setEndedAt(OffsetDateTime.now());
+        entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(
+                entity,
+                new LambdaUpdateWrapper<SessionEntity>()
+                        .eq(SessionEntity::getSessionId, sessionId)
+                        .set(SessionEntity::getBlockReasonCategory, null));
         appendRecord(
                 sessionId,
                 EventType.SESSION_ABANDONED,
@@ -291,6 +368,16 @@ public class SessionAppService {
                 "会话放弃",
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                session.getStatus().name(),
+                SessionStatus.ABANDONED.name(),
+                session.getCurrentStepNo(),
+                session.getCurrentStepNo(),
+                false,
+                "ABANDONED",
+                EventType.SESSION_ABANDONED.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -315,7 +402,7 @@ public class SessionAppService {
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(entity);
     }
 
     @Transactional(readOnly = true)
@@ -401,7 +488,7 @@ public class SessionAppService {
         entity.setBlockReasonCategory(reason.name());
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(entity);
         appendRecord(
                 sessionId,
                 EventType.BLOCKED,
@@ -411,6 +498,16 @@ public class SessionAppService {
                 "会话阻塞: " + reason.name(),
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.IN_PROGRESS.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                session.getCurrentStepNo(),
+                session.getCurrentStepNo(),
+                true,
+                "BLOCKED",
+                EventType.BLOCKED.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -425,7 +522,11 @@ public class SessionAppService {
         entity.setBlockReasonCategory(null);
         entity.setLastActiveAt(OffsetDateTime.now());
         entity.setUpdatedAt(OffsetDateTime.now());
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(
+                entity,
+                new LambdaUpdateWrapper<SessionEntity>()
+                        .eq(SessionEntity::getSessionId, sessionId)
+                        .set(SessionEntity::getBlockReasonCategory, null));
         appendRecord(
                 sessionId,
                 EventType.UNBLOCKED,
@@ -435,6 +536,16 @@ public class SessionAppService {
                 "阻塞已解除",
                 null,
                 RecordResult.SUCCESS);
+        appendSnapshot(
+                sessionId,
+                SessionStatus.IN_PROGRESS.name(),
+                SessionStatus.IN_PROGRESS.name(),
+                session.getCurrentStepNo(),
+                session.getCurrentStepNo(),
+                false,
+                resolveLabel(session),
+                EventType.UNBLOCKED.name(),
+                operatorId);
         return toView(loadOwned(sessionId, operatorId), false);
     }
 
@@ -448,9 +559,17 @@ public class SessionAppService {
         if (envKey == null || envKey.isBlank() || envKey.length() > 64) {
             throw new BusinessException(ErrorCode.ENV_KEY_INVALID);
         }
-        EnvironmentItemEntity item = environmentItemMapper.selectOne(new LambdaQueryWrapper<EnvironmentItemEntity>()
-                .eq(EnvironmentItemEntity::getSessionId, sessionId)
-                .eq(EnvironmentItemEntity::getEnvKey, envKey));
+        if (sensitiveContentDetector.detectKey(envKey).hit()) {
+            throw new BusinessException(ErrorCode.ENV_KEY_SENSITIVE);
+        }
+        String value = req.value();
+        if (value == null || value.isBlank() || value.length() > MAX_ENV_VALUE_LENGTH) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "环境值长度需在 1~" + MAX_ENV_VALUE_LENGTH);
+        }
+        if (sensitiveContentDetector.detect(value).hit()) {
+            throw new BusinessException(ErrorCode.SENSITIVE_CONTENT_REJECTED);
+        }
+        EnvironmentItemEntity item = environmentItemMapper.selectByKey(sessionId, envKey);
         OffsetDateTime now = OffsetDateTime.now();
         if (item == null) {
             long count = environmentItemMapper.selectCount(
@@ -461,7 +580,7 @@ public class SessionAppService {
             item = new EnvironmentItemEntity();
             item.setSessionId(sessionId);
             item.setEnvKey(envKey);
-            item.setEnvValue(req.value());
+            item.setEnvValue(value);
             item.setCapturedAt(now);
             item.setUpdatedAt(now);
             item.setRowVersion(0);
@@ -472,7 +591,7 @@ public class SessionAppService {
                     new LambdaUpdateWrapper<EnvironmentItemEntity>()
                             .eq(EnvironmentItemEntity::getSessionId, sessionId)
                             .eq(EnvironmentItemEntity::getEnvKey, envKey)
-                            .set(EnvironmentItemEntity::getEnvValue, req.value())
+                            .set(EnvironmentItemEntity::getEnvValue, value)
                             .set(EnvironmentItemEntity::getUpdatedAt, now));
         }
         appendRecord(
@@ -487,7 +606,7 @@ public class SessionAppService {
         SessionEntity entity = sessionMapper.selectById(sessionId);
         entity.setLastActiveAt(now);
         entity.setUpdatedAt(now);
-        sessionMapper.updateById(entity);
+        updateSessionOrThrow(entity);
     }
 
     @Transactional(readOnly = true)
@@ -507,12 +626,21 @@ public class SessionAppService {
     }
 
     @Transactional(readOnly = true)
-    public List<SessionListItemView> listForTeaching(String operatorId) {
-        return sessionMapper
-                .selectList(new LambdaQueryWrapper<SessionEntity>()
-                        .orderByDesc(SessionEntity::getStartedAt)
-                        .last("limit 100"))
-                .stream()
+    public List<SessionListItemView> listForTeaching(OperatorPrincipal op) {
+        List<SessionEntity> sessions;
+        if (op.role() == OperatorPrincipal.Role.STUDENT) {
+            sessions = sessionMapper.selectList(new LambdaQueryWrapper<SessionEntity>()
+                    .eq(SessionEntity::getOperatorId, op.operatorId())
+                    .orderByDesc(SessionEntity::getStartedAt)
+                    .last("limit 100"));
+        } else if (op.role() == OperatorPrincipal.Role.INTERNAL) {
+            sessions = sessionMapper.selectList(new LambdaQueryWrapper<SessionEntity>()
+                    .orderByDesc(SessionEntity::getStartedAt)
+                    .last("limit 100"));
+        } else {
+            sessions = sessionMapper.selectForTeachingByOwner(op.operatorId());
+        }
+        return sessions.stream()
                 .map(e -> new SessionListItemView(
                         e.getSessionId(),
                         e.getLabId(),
@@ -589,6 +717,45 @@ public class SessionAppService {
             return "BLOCKED";
         }
         return "IN_PROGRESS";
+    }
+
+    private void updateSessionOrThrow(SessionEntity entity) {
+        int rows = sessionMapper.updateById(entity);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+    }
+
+    private void updateSessionOrThrow(SessionEntity entity, LambdaUpdateWrapper<SessionEntity> explicit) {
+        int rows = sessionMapper.update(entity, explicit);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+    }
+
+    private void appendSnapshot(
+            String sessionId,
+            String statusBefore,
+            String statusAfter,
+            Integer stepBefore,
+            Integer stepAfter,
+            boolean blockedAfter,
+            String stateLabel,
+            String triggerEvent,
+            String operatorId) {
+        StateSnapshotEntity snapshot = new StateSnapshotEntity();
+        snapshot.setSessionId(sessionId);
+        snapshot.setStatusBefore(statusBefore);
+        snapshot.setStatusAfter(statusAfter);
+        snapshot.setStepBefore(stepBefore);
+        snapshot.setStepAfter(stepAfter);
+        snapshot.setBlockedAfter(blockedAfter);
+        snapshot.setStateLabel(stateLabel);
+        snapshot.setTriggerEvent(triggerEvent);
+        snapshot.setOperatorId(operatorId);
+        snapshot.setComputedAt(OffsetDateTime.now());
+        stateSnapshotMapper.insert(snapshot);
+        log.debug("会话状态快照已落库: sessionId={}, event={}", sessionId, triggerEvent);
     }
 
     private SessionView toView(ExecutionSession s, boolean duplicated) {

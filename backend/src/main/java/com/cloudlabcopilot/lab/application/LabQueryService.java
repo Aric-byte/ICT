@@ -8,6 +8,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +33,7 @@ import com.cloudlabcopilot.lab.domain.model.LabDefinition;
 import com.cloudlabcopilot.lab.domain.model.LabStatus;
 import com.cloudlabcopilot.lab.domain.model.LabStep;
 import com.cloudlabcopilot.lab.domain.model.Precondition;
+import com.cloudlabcopilot.lab.domain.port.LabUsageQueryPort;
 import com.cloudlabcopilot.lab.infrastructure.converter.LabConverter;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabDefinitionEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabPreconditionEntity;
@@ -44,23 +48,28 @@ import com.cloudlabcopilot.lab.infrastructure.mapper.LabVersionMapper;
 @Transactional(readOnly = true)
 public class LabQueryService {
 
+    private static final Logger log = LoggerFactory.getLogger(LabQueryService.class);
+
     private final LabDefinitionMapper definitionMapper;
     private final LabVersionMapper versionMapper;
     private final LabStepMapper stepMapper;
     private final LabPreconditionMapper preconditionMapper;
     private final LabConverter converter;
+    private final ObjectProvider<LabUsageQueryPort> usageQueryPortProvider;
 
     public LabQueryService(
             LabDefinitionMapper definitionMapper,
             LabVersionMapper versionMapper,
             LabStepMapper stepMapper,
             LabPreconditionMapper preconditionMapper,
-            LabConverter converter) {
+            LabConverter converter,
+            ObjectProvider<LabUsageQueryPort> usageQueryPortProvider) {
         this.definitionMapper = definitionMapper;
         this.versionMapper = versionMapper;
         this.stepMapper = stepMapper;
         this.preconditionMapper = preconditionMapper;
         this.converter = converter;
+        this.usageQueryPortProvider = usageQueryPortProvider;
     }
 
     public PagedLabView listCatalog(String techStack, String difficulty, String keyword, int page, int size) {
@@ -126,7 +135,7 @@ public class LabQueryService {
                 preconditions);
     }
 
-    public StartEligibilityView checkEligibility(String labCode) {
+    public StartEligibilityView checkEligibility(String labCode, String operatorId) {
         LabDefinitionEntity entity = definitionMapper.selectOne(
                 new LambdaQueryWrapper<LabDefinitionEntity>().eq(LabDefinitionEntity::getLabCode, labCode));
         if (entity == null) {
@@ -155,8 +164,23 @@ public class LabQueryService {
                         .toList();
             }
         }
+        String activeSessionId = resolveActiveSessionId(entity.getId(), operatorId);
         return new StartEligibilityView(
-                entity.getLabCode(), versionNo, blockReasons.isEmpty(), null, blockReasons, preconditions);
+                entity.getLabCode(), versionNo, blockReasons.isEmpty(), activeSessionId, blockReasons, preconditions);
+    }
+
+    private String resolveActiveSessionId(Long labId, String operatorId) {
+        LabUsageQueryPort port = usageQueryPortProvider.getIfAvailable();
+        if (port == null) {
+            log.warn("LabUsageQueryPort 未实现，资格预检暂不返回活跃会话标识: labId={}", labId);
+            return null;
+        }
+        try {
+            return port.findActiveSessionId(labId, operatorId);
+        } catch (RuntimeException ex) {
+            log.warn("查询活跃会话失败，按无活跃会话处理: labId={}", labId, ex);
+            return null;
+        }
     }
 
     public PagedLabView listForTeaching(String status, int page, int size) {

@@ -64,7 +64,7 @@ public class QaThreadService {
 
     public DiagnosisThreadEntity getThread(String threadId, String operatorId) {
         DiagnosisThreadEntity t = threadMapper.selectById(threadId);
-        if (t == null) {
+        if (t == null || !t.getOperatorId().equals(operatorId)) {
             throw new BusinessException(ErrorCode.DIAGNOSIS_THREAD_NOT_FOUND);
         }
         return t;

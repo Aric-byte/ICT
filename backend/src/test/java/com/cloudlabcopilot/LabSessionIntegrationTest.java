@@ -159,4 +159,141 @@ class LabSessionIntegrationTest {
                 .andExpect(jsonPath("$.code").value(409))
                 .andExpect(jsonPath("$.errorCode").value("LAB_CODE_CONFLICT"));
     }
+
+    @Test
+    @DisplayName("非法 techStack 返回 400 INVALID_ENUM_VALUE")
+    void invalidTechStackRejected() throws Exception {
+        String body = "{\"labCode\":\"T-ENUM-T-" + System.currentTimeMillis()
+                + "\",\"name\":\"e\",\"techStack\":\"JAVA\",\"difficulty\":\"BEGINNER\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ENUM_VALUE"));
+    }
+
+    @Test
+    @DisplayName("非法 difficulty 返回 400 INVALID_ENUM_VALUE")
+    void invalidDifficultyRejected() throws Exception {
+        String body = "{\"labCode\":\"T-ENUM-D-" + System.currentTimeMillis()
+                + "\",\"name\":\"e\",\"techStack\":\"MYSQL\",\"difficulty\":\"EXPERT\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ENUM_VALUE"));
+    }
+
+    @Test
+    @DisplayName("非法 precondition type 返回 400 INVALID_ENUM_VALUE")
+    void invalidPreconditionTypeRejected() throws Exception {
+        String labCode = createValidLab();
+        String body =
+                "{\"preconditions\":[{\"sortNo\":1,\"type\":\"TIME\",\"level\":\"REQUIRED\",\"description\":\"x\"}]}";
+        mockMvc.perform(put("/api/v1/labs/" + labCode + "/preconditions")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ENUM_VALUE"));
+    }
+
+    @Test
+    @DisplayName("非法 precondition level 返回 400 INVALID_ENUM_VALUE")
+    void invalidPreconditionLevelRejected() throws Exception {
+        String labCode = createValidLab();
+        String body = "{\"preconditions\":[{\"sortNo\":1,\"type\":\"ENV\",\"level\":\"MUST\",\"description\":\"x\"}]}";
+        mockMvc.perform(put("/api/v1/labs/" + labCode + "/preconditions")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ENUM_VALUE"));
+    }
+
+    @Test
+    @DisplayName("学生调用实验写接口被拒绝且数据未创建")
+    void studentCannotCreateLab() throws Exception {
+        String labCode = "T-STU-" + System.currentTimeMillis();
+        String body = "{\"labCode\":\"" + labCode
+                + "\",\"name\":\"s\",\"techStack\":\"MYSQL\",\"difficulty\":\"BEGINNER\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+
+        mockMvc.perform(get("/api/v1/labs/" + labCode)
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(404));
+    }
+
+    @Test
+    @DisplayName("学生访问管理列表被拒绝")
+    void studentCannotAccessAdminList() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/labs")
+                        .header("X-Operator-Id", STUDENT)
+                        .header("X-Operator-Role", "STUDENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(jsonPath("$.errorCode").value("FORBIDDEN_OPERATION"));
+    }
+
+    @Test
+    @DisplayName("缺少操作者身份返回 OPERATOR_IDENTITY_REQUIRED")
+    void missingOperatorIdentityRejected() throws Exception {
+        String body = "{\"labCode\":\"T-NOID-" + System.currentTimeMillis()
+                + "\",\"name\":\"n\",\"techStack\":\"MYSQL\",\"difficulty\":\"BEGINNER\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.errorCode").value("OPERATOR_IDENTITY_REQUIRED"));
+    }
+
+    @Test
+    @DisplayName("教师使用合法枚举可创建实验")
+    void teacherCanCreateWithValidEnums() throws Exception {
+        String labCode = "T-OK-" + System.currentTimeMillis();
+        String body = "{\"labCode\":\"" + labCode
+                + "\",\"name\":\"ok\",\"techStack\":\"MYBATIS\",\"difficulty\":\"INTERMEDIATE\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "TEACHER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.labCode").value(labCode));
+    }
+
+    private String createValidLab() throws Exception {
+        String labCode = "T-PRE-" + System.currentTimeMillis();
+        String body = "{\"labCode\":\"" + labCode
+                + "\",\"name\":\"pre\",\"techStack\":\"MYSQL\",\"difficulty\":\"BEGINNER\",\"objective\":\"o\"}";
+        mockMvc.perform(post("/api/v1/labs")
+                        .header("X-Operator-Id", TEACHER)
+                        .header("X-Operator-Role", "AUTHOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        return labCode;
+    }
 }

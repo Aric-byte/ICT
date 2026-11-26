@@ -1,6 +1,9 @@
 package com.cloudlabcopilot.config;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,6 +11,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
 import com.cloudlabcopilot.knowledge.application.KnowledgeCardService;
@@ -20,6 +24,8 @@ public class DemoKnowledgeSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DemoKnowledgeSeeder.class);
 
+    private static final Pattern CONSTRAINT_PATTERN = Pattern.compile("(uk_[a-z0-9_]+|ck_[a-z0-9_]+)");
+
     private final KnowledgeCardService service;
 
     public DemoKnowledgeSeeder(KnowledgeCardService service) {
@@ -28,20 +34,34 @@ public class DemoKnowledgeSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        int count = 0;
-        count += seed("JAVA", "Java Core", javaCore());
-        count += seed("SPRING", "Spring Boot", springBoot());
-        count += seed("MYBATIS", "MyBatis", mybatis());
-        count += seed("OPENGAUSS", "openGauss", openGauss());
-        count += seed("MYSQL", "MySQL", mysql());
-        log.info("dev 知识卡片初始化完成，共 {} 条（已覆盖 Java/Spring/MyBatis 等核心技术栈）", count);
+        int[] stats = new int[3];
+        add(stats, seed("JAVA", "Java Core", javaCore()));
+        add(stats, seed("SPRING", "Spring Boot", springBoot()));
+        add(stats, seed("MYBATIS", "MyBatis", mybatis()));
+        add(stats, seed("OPENGAUSS", "openGauss", openGauss()));
+        add(stats, seed("MYSQL", "MySQL", mysql()));
+        int inserted = stats[0];
+        int skipped = stats[1];
+        int failed = stats[2];
+        if (failed > 0) {
+            log.warn("dev 知识卡片初始化完成：成功 {} / 已存在 {} / 失败 {}", inserted, skipped, failed);
+        } else {
+            log.info("dev 知识卡片初始化完成：成功 {} / 已存在 {} / 失败 {}", inserted, skipped, failed);
+        }
     }
 
-    private int seed(String tech, String label, List<Template> templates) {
-        int inserted = 0;
+    private void add(int[] total, int[] part) {
+        for (int i = 0; i < total.length; i++) {
+            total[i] += part[i];
+        }
+    }
+
+    int[] seed(String tech, String label, List<Template> templates) {
+        int[] stats = new int[3];
         for (int i = 0; i < templates.size(); i++) {
             Template t = templates.get(i);
             String title = label + " 常见问题 #" + (i + 1) + "：" + t.name;
+            KnowledgeCard created;
             try {
                 KnowledgeCard card = KnowledgeCard.builder()
                         .techStack(tech)
@@ -64,18 +84,42 @@ public class DemoKnowledgeSeeder implements ApplicationRunner {
                                 .sortNo(1)
                                 .build()))
                         .build();
-                KnowledgeCard created = service.createCard(card);
+                created = service.createCard(card);
+            } catch (DataIntegrityViolationException dup) {
+                String cause = dup.getMostSpecificCause() == null
+                        ? ""
+                        : dup.getMostSpecificCause().getMessage();
+                String lower = cause == null ? "" : cause.toLowerCase(Locale.ROOT);
+                if (lower.contains("uk_knowledge_card_source")) {
+                    log.info("知识卡片已存在，跳过：{}", title);
+                    stats[1]++;
+                } else {
+                    log.warn("知识卡片写入违反约束：title={}, constraint={}", title, constraintName(lower));
+                    stats[2]++;
+                }
+                continue;
+            } catch (Exception ex) {
+                log.error("知识卡片写入失败：{}", title, ex);
+                stats[2]++;
+                continue;
+            }
+            try {
                 service.updateStatus(created.getId(), "PUBLISHED", "APPROVED");
-                inserted++;
-            } catch (Exception ignored) {
-                // 幂等：已存在或校验失败则跳过
+                stats[0]++;
+            } catch (Exception ex) {
+                log.error("知识卡片发布失败：cardId={}, title={}", created.getId(), title, ex);
+                stats[2]++;
             }
         }
-        return inserted;
+        return stats;
     }
 
-    private record Template(
-            String name, String symptom, String nextStep, String verify, String pattern, String cause) {}
+    private static String constraintName(String lower) {
+        Matcher matcher = CONSTRAINT_PATTERN.matcher(lower);
+        return matcher.find() ? matcher.group(1) : "unclassified";
+    }
+
+    record Template(String name, String symptom, String nextStep, String verify, String pattern, String cause) {}
 
     private List<Template> javaCore() {
         return List.of(

@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -36,6 +39,9 @@ class DiagnosisStreamContractTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     @DisplayName("事件序列完整、seq 严格递增且版本与能力声明同源")
@@ -107,14 +113,102 @@ class DiagnosisStreamContractTest {
         assertThat(firstFrame.get("event")).isEqualTo(DiagnosisStreamContract.EVENT_STREAM_VERSION);
     }
 
+    @Test
+    @DisplayName("高危操作流式终态为 SAFETY_REJECTED，且不输出任何 chunk")
+    void highRiskStreamReturnsSafetyRejectedTerminal() throws Exception {
+        String body = stream("请使用 Runtime.getRuntime().exec 执行命令清理环境", "JAVA");
+        List<Map<String, Object>> frames = parseFrames(body);
+        List<String> names =
+                frames.stream().map(frame -> String.valueOf(frame.get("event"))).toList();
+
+        assertThat(names.get(0)).isEqualTo(DiagnosisStreamContract.EVENT_STREAM_VERSION);
+        assertThat(names).doesNotContain(DiagnosisStreamContract.EVENT_CHUNK);
+        assertThat(names).doesNotContain(DiagnosisStreamContract.EVENT_ERROR);
+        assertThat(names.get(names.size() - 1)).isEqualTo(DiagnosisStreamContract.EVENT_FINAL);
+
+        Map<String, Object> finalData = lastFrameData(frames);
+        assertThat(finalData.get("generationStatus")).isEqualTo("SAFETY_REJECTED");
+        assertThat(finalData.get("safetyCategory")).isEqualTo("JAVA_EXEC");
+        assertThat(String.valueOf(finalData.get("nextStep"))).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("凭据类输入在流式通道以 error 事件结束，不产生 final 与 chunk")
+    void credentialStreamReturnsErrorWithoutFinal() throws Exception {
+        String body = stream("connect with password=abc123456", "JAVA");
+        List<Map<String, Object>> frames = parseFrames(body);
+        List<String> names =
+                frames.stream().map(frame -> String.valueOf(frame.get("event"))).toList();
+
+        assertThat(names)
+                .containsExactly(DiagnosisStreamContract.EVENT_STREAM_VERSION, DiagnosisStreamContract.EVENT_ERROR);
+        assertThat(names).doesNotContain(DiagnosisStreamContract.EVENT_FINAL, DiagnosisStreamContract.EVENT_CHUNK);
+        Map<String, Object> errorData = lastFrameData(frames);
+        assertThat(String.valueOf(errorData.get("message"))).contains("凭据");
+    }
+
+    @Test
+    @DisplayName("首 chunk 早于 causes/citations/final，证明增量先于终态事件")
+    void firstChunkPrecedesTerminalFrames() throws Exception {
+        String body = stream("relation does not exist", "OPENGAUSS");
+        List<Map<String, Object>> frames = parseFrames(body);
+        List<String> names =
+                frames.stream().map(frame -> String.valueOf(frame.get("event"))).toList();
+
+        int firstChunk = names.indexOf(DiagnosisStreamContract.EVENT_CHUNK);
+        int causes = names.indexOf(DiagnosisStreamContract.EVENT_CAUSES);
+        int finalIndex = names.indexOf(DiagnosisStreamContract.EVENT_FINAL);
+        assertThat(firstChunk).isGreaterThan(0);
+        assertThat(firstChunk).isLessThan(causes);
+        assertThat(causes).isLessThan(finalIndex);
+    }
+
+    @Test
+    @DisplayName("流式正常结束持久化 stream_state=COMPLETED，同步问答保持 NOT_STREAMED")
+    void streamStateDistinguishesStreamingAndSync() throws Exception {
+        Map<String, Object> finalData = lastFrameData(parseFrames(stream("relation does not exist", "OPENGAUSS")));
+        String streamQuestionId = String.valueOf(finalData.get("questionId"));
+        String streamedState = jdbcTemplate.queryForObject(
+                "select stream_state from diagnosis_answer where question_id = ?", String.class, streamQuestionId);
+        assertThat(streamedState).isEqualTo("COMPLETED");
+
+        MvcResult syncResult = mockMvc.perform(post("/api/v1/diagnosis/questions")
+                        .header("X-Operator-Id", "it-diag-sync")
+                        .header("X-Operator-Role", "STUDENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"relation does not exist\",\"techStack\":\"OPENGAUSS\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode syncRoot = MAPPER.readTree(syncResult.getResponse().getContentAsString());
+        String syncQuestionId = syncRoot.at("/data/questionId").asText();
+        String syncState = jdbcTemplate.queryForObject(
+                "select stream_state from diagnosis_answer where question_id = ?", String.class, syncQuestionId);
+        assertThat(syncState).isEqualTo("NOT_STREAMED");
+    }
+
+    private Map<String, Object> lastFrameData(String body) throws Exception {
+        List<Map<String, Object>> frames = parseFrames(body);
+        return lastFrameData(frames);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> lastFrameData(List<Map<String, Object>> frames) {
+        Map<String, Object> last = frames.get(frames.size() - 1);
+        return (Map<String, Object>) last.get("data");
+    }
+
     private String stream(String question, String techStack) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/diagnosis/questions/stream")
+                        .header("X-Operator-Id", "it-diag-stream")
+                        .header("X-Operator-Role", "STUDENT")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"" + question + "\",\"techStack\":\"" + techStack + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
                 .andReturn();
-        return result.getResponse().getContentAsString();
+        result.getAsyncResult(60000);
+        return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
     private List<Map<String, Object>> parseFrames(String body) throws Exception {

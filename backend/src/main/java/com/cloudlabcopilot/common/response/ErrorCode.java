@@ -11,6 +11,7 @@ public enum ErrorCode {
     INVALID_TIME_RANGE(400, "时间范围倒置"),
 
     LAB_CODE_CONFLICT(409, "实验编码已存在"),
+    RESOURCE_CONFLICT(409, "资源已存在或并发冲突"),
     LAB_NOT_FOUND(404, "实验不存在"),
     LAB_NOT_DRAFT(400, "仅草稿可编辑"),
     LAB_PUBLISH_NO_STEP(400, "发布需至少一个步骤"),

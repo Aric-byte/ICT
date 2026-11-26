@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.common.security.CurrentOperator;
+import com.cloudlabcopilot.common.security.OperatorGuard;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
 import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.CardView;
 import com.cloudlabcopilot.knowledge.api.dto.KnowledgeDtos.CreateCardRequest;
@@ -31,6 +32,7 @@ public class KnowledgeCardController {
 
     @PostMapping
     public ApiResponse<CardView> create(@RequestBody CreateCardRequest req, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         KnowledgeCard input = KnowledgeCard.builder()
                 .techStack(req.techStack())
                 .title(req.title())
@@ -68,6 +70,7 @@ public class KnowledgeCardController {
     @PutMapping("/{cardId}")
     public ApiResponse<CardView> updateStatus(
             @PathVariable Long cardId, @RequestBody UpdateStatusRequest req, @CurrentOperator OperatorPrincipal op) {
+        OperatorGuard.requireAnyOf(op, OperatorPrincipal.Role.AUTHOR, OperatorPrincipal.Role.TEACHER);
         return ApiResponse.success(toView(service.updateStatus(cardId, req.status(), req.reviewStatus())));
     }
 
