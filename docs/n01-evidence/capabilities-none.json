@@ -1,0 +1,1 @@
+{"code":200,"message":"成功","data":{"configured":false,"provider":"NONE","note":"当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）","events":["stream_version","context","restate","chunk","causes","citations","next_step","degraded","final","error"],"streamVersion":"2.0","status":"LOCAL_FALLBACK_READY"},"traceId":"01M8C4B4J6Q9N9CCD9ZC88KR4515MCFE"}

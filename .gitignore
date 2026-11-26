@@ -18,6 +18,7 @@ frontend/dist/
 frontend/node_modules/
 frontend/.vite/
 frontend/**/*.tsbuildinfo
+frontend/test-results/
 
 # ===== IDE 与本地运行配置（.run 可能含明文凭据）=====
 .idea/

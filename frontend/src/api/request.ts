@@ -1,19 +1,23 @@
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios'
 import type { ApiResponse } from '../types/api'
 
+const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+const apiBase = viteEnv?.VITE_API_BASE_URL || ''
+
 const OPERATOR_ID_KEY = 'operatorId'
 const OPERATOR_ROLE_KEY = 'operatorRole'
 
 /** 操作者身份统一从本地存储读取，供 axios 与流式请求共用。 */
 function operatorHeaders(): Record<string, string> {
+    const storage = typeof localStorage === 'undefined' ? null : localStorage
     return {
-        'X-Operator-Id': localStorage.getItem(OPERATOR_ID_KEY) || 'student-1',
-        'X-Operator-Role': localStorage.getItem(OPERATOR_ROLE_KEY) || 'STUDENT',
+        'X-Operator-Id': storage?.getItem(OPERATOR_ID_KEY) || 'student-1',
+        'X-Operator-Role': storage?.getItem(OPERATOR_ROLE_KEY) || 'STUDENT',
     }
 }
 
 const request: AxiosInstance = axios.create({
-    baseURL: import.meta.env.VITE_API_BASE_URL || '',
+    baseURL: apiBase,
     timeout: 30000,
 })
 
@@ -51,8 +55,7 @@ export interface StreamRequestInit {
  * <p>页面与业务 api 不得自行 fetch 后端地址，必须经此方法，以复用 baseURL、操作者身份头与统一错误语义。
  */
 export async function openStream(path: string, init: StreamRequestInit = {}): Promise<ReadableStream<Uint8Array>> {
-    const base = import.meta.env.VITE_API_BASE_URL || ''
-    const response = await fetch(`${base}${path}`, {
+    const response = await fetch(`${apiBase}${path}`, {
         method: init.method || 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -61,6 +64,8 @@ export async function openStream(path: string, init: StreamRequestInit = {}): Pr
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
         signal: init.signal,
     })
+
+    const contentType = response.headers.get('content-type') || ''
     if (!response.ok) {
         let message = `请求失败（HTTP ${response.status}）`
         try {
@@ -71,6 +76,22 @@ export async function openStream(path: string, init: StreamRequestInit = {}): Pr
         }
         throw new Error(message)
     }
+
+    if (!contentType.includes('text/event-stream')) {
+        const text = await response.text()
+        let body: { code?: number; message?: string; traceId?: string } | null = null
+        try {
+            body = JSON.parse(text) as { code?: number; message?: string; traceId?: string }
+        } catch {
+            body = null
+        }
+        if (body && typeof body.code === 'number' && body.code !== 200) {
+            const trace = body.traceId ? `（traceId: ${body.traceId}）` : ''
+            throw new Error(`${body.message || `请求失败（业务码 ${body.code}）`}${trace}`)
+        }
+        throw new Error('服务端未返回流式响应（Content-Type 不是 text/event-stream）')
+    }
+
     if (!response.body) {
         throw new Error('流式响应为空')
     }

@@ -12,7 +12,6 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.cloudlabcopilot.common.exception.BusinessException;
 import com.cloudlabcopilot.common.id.PublicIdGenerator;
@@ -77,7 +76,6 @@ public class DiagnosisService {
         this.properties = properties;
     }
 
-    @Transactional
     public AnswerView ask(AskRequest req, String operatorId) {
         PreparedDiagnosis prepared = prepareDiagnosis(req);
         if (prepared.rejection() != null) {
@@ -560,6 +558,7 @@ public class DiagnosisService {
 
         if (javaInfo.detected()) {
             explanation = "【Java 异常定位与诊断（本地智能感知引擎）】\n"
+                    + (javaInfo.exceptionClass() != null ? "• 异常类型: " + javaInfo.exceptionClass() + "\n" : "")
                     + "• 异常分类: " + javaInfo.errorCategory() + "\n"
                     + "• 根本原因: " + javaInfo.rootCause() + "\n"
                     + (javaInfo.userCodeLocation() != null ? "• 目标源码定位: " + javaInfo.userCodeLocation() + "\n" : "")

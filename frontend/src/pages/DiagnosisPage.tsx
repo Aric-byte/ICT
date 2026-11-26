@@ -47,6 +47,7 @@ export default function DiagnosisPage() {
     const [explanation, setExplanation] = useState('')
     const [answer, setAnswer] = useState<AnswerView | null>(null)
     const [error, setError] = useState('')
+    const [degraded, setDegraded] = useState('')
     const [copied, setCopied] = useState(false)
 
     const handleAsk = () => {
@@ -55,9 +56,11 @@ export default function DiagnosisPage() {
         setExplanation('')
         setAnswer(null)
         setError('')
+        setDegraded('')
 
         askStream(question, techStack, {
             onChunk: (c) => setExplanation((prev) => prev + c.delta),
+            onDegraded: (d) => setDegraded(`本地规则降级 / 知识库兜底（${d.generationStatus}）`),
             onFinal: (a) => {
                 setAnswer(a)
                 setStreaming(false)
@@ -176,6 +179,12 @@ export default function DiagnosisPage() {
                     {error && (
                         <div className="section-box" style={{ background: '#fef2f2', borderColor: '#fca5a5', color: '#b91c1c' }}>
                             <b>诊断异常:</b> {error}
+                        </div>
+                    )}
+
+                    {degraded && (
+                        <div className="section-box" style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }}>
+                            <b>运行模式:</b> {degraded}
                         </div>
                     )}
 

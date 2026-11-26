@@ -42,6 +42,7 @@ public class DiagnosisPersistenceService {
     private final DiagnosisCitationMapper citationMapper;
     private final ObjectMapper objectMapper;
     private final DiagnosisProperties properties;
+    private final AnswerTextGuard answerTextGuard = new AnswerTextGuard();
 
     public DiagnosisPersistenceService(
             DiagnosisQuestionMapper questionMapper,
@@ -70,6 +71,9 @@ public class DiagnosisPersistenceService {
                 return true;
             }
 
+            AnswerTextGuard.TruncationOutcome truncation = answerTextGuard.apply(answer);
+            AnswerView persisted = truncation.persistedView();
+
             OffsetDateTime now = OffsetDateTime.now();
             DiagnosisQuestionEntity question = new DiagnosisQuestionEntity();
             question.setQuestionId(questionId);
@@ -91,13 +95,13 @@ public class DiagnosisPersistenceService {
             entity.setQuestionId(questionId);
             entity.setGenerationStatus(answer.generationStatus());
             entity.setStreamState(streamState == null ? DEFAULT_STREAM_STATE : streamState);
-            entity.setRestate(answer.restate());
-            entity.setExplanation(answer.explanation());
-            entity.setCauses(writeJson(answer.causes()));
-            entity.setNextSteps(writeJson(answer.nextStep() == null ? List.of() : List.of(answer.nextStep())));
-            entity.setEvidenceGaps(writeJson(answer.evidenceGaps()));
-            entity.setConfidence(answer.confidence());
-            entity.setSafetyNotice(answer.safetyNotice());
+            entity.setRestate(persisted.restate());
+            entity.setExplanation(persisted.explanation());
+            entity.setCauses(writeJson(persisted.causes()));
+            entity.setNextSteps(writeJson(persisted.nextStep() == null ? List.of() : List.of(persisted.nextStep())));
+            entity.setEvidenceGaps(writeJson(persisted.evidenceGaps()));
+            entity.setConfidence(persisted.confidence());
+            entity.setSafetyNotice(persisted.safetyNotice());
             entity.setCitationValidatedCount(
                     answer.citations() == null ? 0 : answer.citations().size());
             entity.setCitationInvalidCount(0);
