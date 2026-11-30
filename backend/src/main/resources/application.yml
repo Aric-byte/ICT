@@ -4,6 +4,13 @@ spring:
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 
+  # 直接加载项目根目录的 .env（KEY=VALUE 即 properties 格式），
+  # 使 IDEA / mvn spring-boot:run / java -jar 均无需预先设置环境变量
+  config:
+    import:
+      - optional:file:./.env[.properties]
+      - optional:file:../.env[.properties]
+
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/cloudlab?stringtype=unspecified}
     username: ${DB_USERNAME:your-db-username-here}
