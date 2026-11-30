@@ -16,6 +16,7 @@ public class DiagnosisProperties {
     private Stream stream = new Stream();
     private Provider provider = new Provider();
     private Vector vector = new Vector();
+    private SessionContext sessionContext = new SessionContext();
 
     @Data
     public static class Retention {
@@ -68,5 +69,13 @@ public class DiagnosisProperties {
     public static class Vector {
         private boolean enabled = false;
         private int timeoutMs = 500;
+    }
+
+    @Data
+    public static class SessionContext {
+        private int timeoutMs = 300;
+        private int maxEnvItems = 20;
+        private int maxRecentRecords = 5;
+        private int maxValueLength = 200;
     }
 }

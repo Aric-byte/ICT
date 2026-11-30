@@ -22,6 +22,19 @@ export interface NextStepView {
     citations: CitationView[]
 }
 
+export interface SessionContextSummaryView {
+    sessionId: string
+    experimentName: string | null
+    currentStepNo: number | null
+    totalSteps: number | null
+    completedSteps: number | null
+    stateLabel: string | null
+    envItemCount: number
+    recentRecordCount: number
+    contextCompleteness: string
+    unavailableReason: string | null
+}
+
 export interface AnswerView {
     questionId: string
     generationStatus: string
@@ -36,11 +49,35 @@ export interface AnswerView {
     safetyNotice: string
     techStack: string
     contextCompleteness: string
+    sessionContext?: SessionContextSummaryView | null
 }
 
-export function ask(question: string, techStack?: string) {
+export interface DiagnosisContext {
+    sessionId?: string
+    labCode?: string
+}
+
+export interface CapabilitiesView {
+    provider: string
+    configured: boolean
+    status: string
+    streamVersion: string
+    events: string[]
+    note: string
+}
+
+export function getCapabilities() {
+    return request.get<ApiResponse<CapabilitiesView>>('/api/v1/diagnosis/capabilities').then((r) => r.data.data)
+}
+
+export function ask(question: string, techStack?: string, context?: DiagnosisContext) {
     return request
-        .post<ApiResponse<AnswerView>>('/api/v1/diagnosis/questions', { question, techStack })
+        .post<ApiResponse<AnswerView>>('/api/v1/diagnosis/questions', {
+            question,
+            techStack,
+            sessionId: context?.sessionId,
+            labCode: context?.labCode,
+        })
         .then((r) => r.data.data)
 }
 
@@ -58,10 +95,20 @@ export interface StreamHandlers {
  *
  * <p>必须经 request.ts 的 openStream 统一封装；断流但未收到 final 事件时，明确回调错误，避免 UI 永久停留在推理中。
  */
-export async function askStream(question: string, techStack: string | undefined, handlers: StreamHandlers) {
+export async function askStream(
+    question: string,
+    techStack: string | undefined,
+    handlers: StreamHandlers,
+    context?: DiagnosisContext,
+) {
     try {
         const stream = await openStream('/api/v1/diagnosis/questions/stream', {
-            body: { question, techStack },
+            body: {
+                question,
+                techStack,
+                sessionId: context?.sessionId,
+                labCode: context?.labCode,
+            },
         })
         const parser = createSseParser<AnswerView, NextStepView>(handlers)
         const reader = stream.getReader()

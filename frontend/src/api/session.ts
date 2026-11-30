@@ -38,6 +38,8 @@ export interface ContextView {
     blockedFlag: boolean
     overdueFlag: boolean
     readOnly: boolean
+    labCode?: string | null
+    experimentName?: string | null
 }
 
 export function startSession(labId: number, versionNo: number) {

@@ -60,7 +60,9 @@ public final class SessionDtos {
             String stateLabel,
             Boolean blockedFlag,
             Boolean overdueFlag,
-            boolean readOnly) {}
+            boolean readOnly,
+            String labCode,
+            String experimentName) {}
 
     public record EnvironmentRegisterRequest(@NotBlank @Size(min = 1, max = 512) String value) {}
 

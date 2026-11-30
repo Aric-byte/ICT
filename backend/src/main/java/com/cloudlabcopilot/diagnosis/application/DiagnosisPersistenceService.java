@@ -39,9 +39,9 @@ public class DiagnosisPersistenceService {
 
     private final DiagnosisQuestionMapper questionMapper;
     private final DiagnosisAnswerMapper answerMapper;
-    private final DiagnosisCitationMapper citationMapper;
-    private final ObjectMapper objectMapper;
     private final DiagnosisProperties properties;
+    private final DiagnosisCitationWriter citationWriter;
+    private final ObjectMapper objectMapper;
     private final AnswerTextGuard answerTextGuard = new AnswerTextGuard();
 
     public DiagnosisPersistenceService(
@@ -49,12 +49,13 @@ public class DiagnosisPersistenceService {
             DiagnosisAnswerMapper answerMapper,
             DiagnosisCitationMapper citationMapper,
             ObjectMapper objectMapper,
-            DiagnosisProperties properties) {
+            DiagnosisProperties properties,
+            DiagnosisCitationWriter citationWriter) {
         this.questionMapper = questionMapper;
         this.answerMapper = answerMapper;
-        this.citationMapper = citationMapper;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.citationWriter = citationWriter;
     }
 
     @Transactional
@@ -109,6 +110,7 @@ public class DiagnosisPersistenceService {
             answerMapper.insert(entity);
 
             if (answer.citations() != null) {
+                int validated = 0;
                 for (CitationView citation : answer.citations()) {
                     DiagnosisCitationEntity citationEntity = new DiagnosisCitationEntity();
                     citationEntity.setAnswerId(answerId);
@@ -118,7 +120,21 @@ public class DiagnosisPersistenceService {
                     citationEntity.setExcerpt(citation.excerpt());
                     citationEntity.setValid(true);
                     citationEntity.setCreatedAt(now);
-                    citationMapper.insert(citationEntity);
+                    try {
+                        citationWriter.write(citationEntity);
+                        validated++;
+                    } catch (RuntimeException citationError) {
+                        log.warn(
+                                "诊断引用写入失败已丢弃: answerId={}, sourceType={}, sourceRef={}, error={}",
+                                answerId,
+                                citation.sourceType(),
+                                citation.sourceRef(),
+                                citationError.getMessage());
+                    }
+                }
+                if (validated != entity.getCitationValidatedCount()) {
+                    entity.setCitationValidatedCount(validated);
+                    answerMapper.updateById(entity);
                 }
             }
             return true;

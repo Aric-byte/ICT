@@ -21,7 +21,11 @@ import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.CauseView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.CitationView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.NextStepView;
+import com.cloudlabcopilot.diagnosis.api.dto.SessionContextSummaryView;
 import com.cloudlabcopilot.diagnosis.domain.contract.DiagnosisStreamContract;
+import com.cloudlabcopilot.diagnosis.domain.model.ContextCompleteness;
+import com.cloudlabcopilot.diagnosis.domain.model.SessionContextFacts;
+import com.cloudlabcopilot.diagnosis.domain.model.SessionContextLoadOutcome;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorInfo;
 import com.cloudlabcopilot.diagnosis.domain.parser.JavaErrorParser;
 import com.cloudlabcopilot.diagnosis.domain.port.ChatProviderPort;
@@ -56,6 +60,8 @@ public class DiagnosisService {
     private final SafetyRejectionFactory safetyRejectionFactory;
     private final DiagnosisPersistenceService persistenceService;
     private final DiagnosisProperties properties;
+    private final SessionContextLoader sessionContextLoader;
+    private final ContextCitationBuilder contextCitationBuilder;
 
     public DiagnosisService(
             KnowledgeCardQueryPort knowledgeCardQueryPort,
@@ -65,7 +71,9 @@ public class DiagnosisService {
             RetrievalQueryPort retrievalQueryPort,
             SafetyRejectionFactory safetyRejectionFactory,
             DiagnosisPersistenceService persistenceService,
-            DiagnosisProperties properties) {
+            DiagnosisProperties properties,
+            SessionContextLoader sessionContextLoader,
+            ContextCitationBuilder contextCitationBuilder) {
         this.knowledgeCardQueryPort = knowledgeCardQueryPort;
         this.safetyChecker = safetyChecker;
         this.javaErrorParser = javaErrorParser;
@@ -74,6 +82,8 @@ public class DiagnosisService {
         this.safetyRejectionFactory = safetyRejectionFactory;
         this.persistenceService = persistenceService;
         this.properties = properties;
+        this.sessionContextLoader = sessionContextLoader;
+        this.contextCitationBuilder = contextCitationBuilder;
     }
 
     public AnswerView ask(AskRequest req, String operatorId) {
@@ -81,6 +91,7 @@ public class DiagnosisService {
         if (prepared.rejection() != null) {
             return prepared.rejection();
         }
+        SessionContextLoadOutcome context = sessionContextLoader.load(req, operatorId);
 
         if (chatProvider.isPresent() && chatProvider.get().isConfigured()) {
             try {
@@ -93,7 +104,8 @@ public class DiagnosisService {
                         prepared.hits(),
                         prepared.cards(),
                         resp == null ? null : resp.content(),
-                        null);
+                        null,
+                        context);
                 if (aiAnswer != null) {
                     return persistAnswer(req, operatorId, aiAnswer, STREAM_STATE_NOT_STREAMED);
                 }
@@ -108,7 +120,8 @@ public class DiagnosisService {
                 prepared.javaInfo(),
                 prepared.cards(),
                 prepared.hits(),
-                prepared.techStack());
+                prepared.techStack(),
+                context);
         return persistAnswer(req, operatorId, fallback, STREAM_STATE_NOT_STREAMED);
     }
 
@@ -124,15 +137,21 @@ public class DiagnosisService {
         if (listener.isCancelled()) {
             return;
         }
-        listener.onEvent(
-                DiagnosisStreamContract.EVENT_CONTEXT,
-                Map.of(
-                        "techStack",
-                        nvl(prepared.techStack()),
-                        "contextCompleteness",
-                        prepared.rejection() != null
-                                ? nvl(prepared.rejection().contextCompleteness())
-                                : nvl(prepared.javaInfo().detected() ? "COMPLETE" : "PARTIAL")));
+        SessionContextLoadOutcome context = prepared.rejection() != null
+                ? SessionContextLoadOutcome.none(req.sessionId(), null)
+                : sessionContextLoader.load(req, operatorId);
+        Map<String, Object> contextPayload = new HashMap<>();
+        contextPayload.put("techStack", nvl(prepared.techStack()));
+        contextPayload.put(
+                "contextCompleteness",
+                prepared.rejection() != null
+                        ? nvl(prepared.rejection().contextCompleteness())
+                        : context.completeness().name());
+        SessionContextSummaryView contextSummary = summarize(context);
+        if (contextSummary != null) {
+            contextPayload.put("sessionContext", contextSummary);
+        }
+        listener.onEvent(DiagnosisStreamContract.EVENT_CONTEXT, contextPayload);
         if (listener.isCancelled()) {
             return;
         }
@@ -152,7 +171,7 @@ public class DiagnosisService {
 
         AnswerView streamed = null;
         if (chatProvider.isPresent() && chatProvider.get().isConfigured()) {
-            StreamOutcome outcome = streamFromProvider(req, prepared, listener);
+            StreamOutcome outcome = streamFromProvider(req, prepared, listener, context);
             if (outcome.cancelled()) {
                 if (outcome.answer() != null) {
                     persistAnswer(req, operatorId, outcome.answer(), STREAM_STATE_ABORTED);
@@ -175,7 +194,8 @@ public class DiagnosisService {
                 prepared.javaInfo(),
                 prepared.cards(),
                 prepared.hits(),
-                prepared.techStack());
+                prepared.techStack(),
+                context);
         if (listener.isCancelled()) {
             return;
         }
@@ -315,12 +335,13 @@ public class DiagnosisService {
             List<RetrievalHit> hits,
             List<KnowledgeCardSearchHit> cards,
             String content,
-            SafetyCheckResult forcedViolation) {
+            SafetyCheckResult forcedViolation,
+            SessionContextLoadOutcome context) {
         if (content == null || content.isBlank()) {
             return null;
         }
 
-        List<CitationView> citations = buildCitations(hits, cards);
+        List<CitationView> citations = mergeCitations(hits, cards, context);
         String safeNextStep = extractSafeNextStep(content, javaInfo);
         String explanation = content;
         String safetyNotice = "系统已通过危险操作安全审查，不会执行破坏性命令。";
@@ -353,12 +374,16 @@ public class DiagnosisService {
                 new ArrayList<>(),
                 safetyNotice,
                 resolveTechStack(req.techStack(), javaInfo),
-                javaInfo.detected() ? "COMPLETE" : "PARTIAL",
-                safetyCategory);
+                context == null ? "NONE" : context.completeness().name(),
+                safetyCategory,
+                summarize(context));
     }
 
     private StreamOutcome streamFromProvider(
-            AskRequest req, PreparedDiagnosis prepared, DiagnosisStreamListener listener) {
+            AskRequest req,
+            PreparedDiagnosis prepared,
+            DiagnosisStreamListener listener,
+            SessionContextLoadOutcome context) {
         ChatProviderPort provider = chatProvider.orElseThrow();
         ChatProviderPort.ChatRequest chatRequest = buildChatRequest(req, prepared.javaInfo(), prepared.cards());
 
@@ -412,7 +437,8 @@ public class DiagnosisService {
                     prepared.hits(),
                     prepared.cards(),
                     full.toString(),
-                    null);
+                    null,
+                    context);
             return StreamOutcome.cancelledWith(partial);
         }
 
@@ -424,7 +450,8 @@ public class DiagnosisService {
                     prepared.hits(),
                     prepared.cards(),
                     full.toString(),
-                    violationCheck.get());
+                    violationCheck.get(),
+                    context);
             return StreamOutcome.answered(sanitized);
         }
 
@@ -451,7 +478,8 @@ public class DiagnosisService {
                 prepared.hits(),
                 prepared.cards(),
                 full.toString(),
-                violationCheck.get());
+                violationCheck.get(),
+                context);
         return answer == null ? StreamOutcome.ofFailed() : StreamOutcome.answered(answer);
     }
 
@@ -524,7 +552,8 @@ public class DiagnosisService {
                 answer.safetyNotice(),
                 answer.techStack(),
                 answer.contextCompleteness(),
-                answer.safetyCategory());
+                answer.safetyCategory(),
+                answer.sessionContext());
     }
 
     private String extractSafeNextStep(String content, JavaErrorInfo javaInfo) {
@@ -540,9 +569,10 @@ public class DiagnosisService {
             JavaErrorInfo javaInfo,
             List<KnowledgeCardSearchHit> cards,
             List<RetrievalHit> hits,
-            String techStack) {
+            String techStack,
+            SessionContextLoadOutcome context) {
 
-        List<CitationView> citations = buildCitations(hits, cards);
+        List<CitationView> citations = mergeCitations(hits, cards, context);
         List<CauseView> causes = new ArrayList<>();
         List<String> evidenceGaps = new ArrayList<>();
         if (hits.isEmpty()) {
@@ -622,8 +652,52 @@ public class DiagnosisService {
                 evidenceGaps,
                 safetyNotice,
                 techStack,
-                javaInfo.detected() ? "COMPLETE" : "PARTIAL",
-                safetyCategory);
+                context == null ? "NONE" : context.completeness().name(),
+                safetyCategory,
+                summarize(context));
+    }
+
+    private List<CitationView> mergeCitations(
+            List<RetrievalHit> hits, List<KnowledgeCardSearchHit> cards, SessionContextLoadOutcome context) {
+        List<CitationView> merged = new ArrayList<>(buildCitations(hits, cards));
+        merged.addAll(contextCitationBuilder.build(context));
+        return merged;
+    }
+
+    private SessionContextSummaryView summarize(SessionContextLoadOutcome context) {
+        if (context == null
+                || context.sessionId() == null
+                || context.sessionId().isBlank()) {
+            return null;
+        }
+        SessionContextFacts facts = context.facts();
+        if (facts == null) {
+            if (context.unavailableReason() == null) {
+                return null;
+            }
+            return new SessionContextSummaryView(
+                    context.sessionId(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    0,
+                    0,
+                    ContextCompleteness.NONE.name(),
+                    context.unavailableReason());
+        }
+        return new SessionContextSummaryView(
+                context.sessionId(),
+                facts.experimentName(),
+                facts.currentStepNo(),
+                facts.totalSteps(),
+                facts.completedStepCount(),
+                facts.stateLabel(),
+                facts.environmentItemCount(),
+                facts.recentRecordCount(),
+                context.completeness().name(),
+                context.unavailableReason());
     }
 
     private List<CitationView> buildCitations(List<RetrievalHit> hits, List<KnowledgeCardSearchHit> cards) {

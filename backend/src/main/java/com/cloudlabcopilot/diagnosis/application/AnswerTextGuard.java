@@ -60,7 +60,8 @@ public final class AnswerTextGuard {
                 safetyNotice,
                 answer.techStack(),
                 answer.contextCompleteness(),
-                answer.safetyCategory());
+                answer.safetyCategory(),
+                answer.sessionContext());
         return new TruncationOutcome(persisted, List.copyOf(added));
     }
 

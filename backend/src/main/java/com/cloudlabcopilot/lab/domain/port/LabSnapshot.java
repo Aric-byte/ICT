@@ -12,4 +12,6 @@ public record LabSnapshot(
         String objective,
         List<LabStep> steps,
         List<Precondition> preconditions,
-        int totalSteps) {}
+        int totalSteps,
+        String labName,
+        String labCode) {}

@@ -468,7 +468,9 @@ public class SessionAppService {
                 resolveLabel(session),
                 session.isBlockedFlag(),
                 isOverdue(session),
-                true);
+                true,
+                snapshot.labCode(),
+                snapshot.labName());
     }
 
     @Transactional

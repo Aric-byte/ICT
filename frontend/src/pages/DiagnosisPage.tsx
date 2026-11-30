@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { askStream, type AnswerView } from '../api/diagnosis'
 
 const PRESET_CASES = [
@@ -49,6 +50,9 @@ export default function DiagnosisPage() {
     const [error, setError] = useState('')
     const [degraded, setDegraded] = useState('')
     const [copied, setCopied] = useState(false)
+    const [searchParams] = useSearchParams()
+    const sessionId = searchParams.get('sessionId') || undefined
+    const labCode = searchParams.get('labCode') || undefined
 
     const handleAsk = () => {
         if (!question.trim()) return
@@ -58,18 +62,23 @@ export default function DiagnosisPage() {
         setError('')
         setDegraded('')
 
-        askStream(question, techStack, {
-            onChunk: (c) => setExplanation((prev) => prev + c.delta),
-            onDegraded: (d) => setDegraded(`本地规则降级 / 知识库兜底（${d.generationStatus}）`),
-            onFinal: (a) => {
-                setAnswer(a)
-                setStreaming(false)
+        askStream(
+            question,
+            techStack,
+            {
+                onChunk: (c) => setExplanation((prev) => prev + c.delta),
+                onDegraded: (d) => setDegraded(`本地规则降级 / 知识库兜底（${d.generationStatus}）`),
+                onFinal: (a) => {
+                    setAnswer(a)
+                    setStreaming(false)
+                },
+                onError: (e) => {
+                    setError(e.message || '诊断请求发生错误，请检查后端是否正常启动')
+                    setStreaming(false)
+                },
             },
-            onError: (e) => {
-                setError(e.message || '诊断请求发生错误，请检查后端是否正常启动')
-                setStreaming(false)
-            },
-        })
+            { sessionId, labCode },
+        )
     }
 
     const handleCopy = (text: string) => {
@@ -185,6 +194,35 @@ export default function DiagnosisPage() {
                     {degraded && (
                         <div className="section-box" style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }}>
                             <b>运行模式:</b> {degraded}
+                        </div>
+                    )}
+
+                    {answer?.sessionContext && (
+                        <div className="section-box" style={{ borderColor: '#c7d2fe', background: '#eef2ff' }}>
+                            <div className="section-box-title">🧭 会话状态感知</div>
+                            <div style={{ fontSize: '0.85rem', color: '#1e293b', lineHeight: 1.7 }}>
+                                <div>实验名称: {answer.sessionContext.experimentName || '实验信息暂不可用'}</div>
+                                {answer.sessionContext.currentStepNo != null && (
+                                    <div>
+                                        步骤进度: {answer.sessionContext.currentStepNo}/
+                                        {answer.sessionContext.totalSteps ?? '-'}（已完成{' '}
+                                        {answer.sessionContext.completedSteps ?? 0} 步）
+                                    </div>
+                                )}
+                                <div>会话状态: {answer.sessionContext.stateLabel || '未知'}</div>
+                                <div>
+                                    脱敏环境项: {answer.sessionContext.envItemCount} 项 | 最近执行记录:{' '}
+                                    {answer.sessionContext.recentRecordCount} 条
+                                </div>
+                                <div>
+                                    上下文完整度: <b>{answer.sessionContext.contextCompleteness}</b>
+                                    {answer.sessionContext.contextCompleteness === 'PARTIAL' && '（部分实验状态已装载）'}
+                                    {answer.sessionContext.contextCompleteness === 'NONE' && '（未使用实验状态）'}
+                                </div>
+                                {answer.sessionContext.unavailableReason === 'SESSION_CONTEXT_UNAVAILABLE' && (
+                                    <div style={{ color: '#b45309' }}>会话上下文暂不可用，已按通用诊断继续</div>
+                                )}
+                            </div>
                         </div>
                     )}
 

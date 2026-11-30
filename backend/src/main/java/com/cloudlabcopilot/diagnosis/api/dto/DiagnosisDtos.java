@@ -29,5 +29,6 @@ public final class DiagnosisDtos {
             String safetyNotice,
             String techStack,
             String contextCompleteness,
-            String safetyCategory) {}
+            String safetyCategory,
+            SessionContextSummaryView sessionContext) {}
 }

@@ -82,6 +82,11 @@ cloudlab:
       auth-mode: ${MAAS_AUTH_MODE:AUTO}
       sync-timeout-ms: 30000
       stream-timeout-ms: 60000
+    session-context:
+      timeout-ms: 300
+      max-env-items: 20
+      max-recent-records: 5
+      max-value-length: 200
   lab:
     catalog:
       default-page-size: 20

@@ -13,9 +13,11 @@ import com.cloudlabcopilot.lab.domain.model.Precondition;
 import com.cloudlabcopilot.lab.domain.port.LabSnapshot;
 import com.cloudlabcopilot.lab.domain.port.LabSnapshotQueryPort;
 import com.cloudlabcopilot.lab.infrastructure.converter.LabConverter;
+import com.cloudlabcopilot.lab.infrastructure.entity.LabDefinitionEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabPreconditionEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabStepEntity;
 import com.cloudlabcopilot.lab.infrastructure.entity.LabVersionEntity;
+import com.cloudlabcopilot.lab.infrastructure.mapper.LabDefinitionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabPreconditionMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabStepMapper;
 import com.cloudlabcopilot.lab.infrastructure.mapper.LabVersionMapper;
@@ -26,16 +28,19 @@ public class LabSnapshotQueryAdapter implements LabSnapshotQueryPort {
     private final LabVersionMapper versionMapper;
     private final LabStepMapper stepMapper;
     private final LabPreconditionMapper preconditionMapper;
+    private final LabDefinitionMapper labDefinitionMapper;
     private final LabConverter converter;
 
     public LabSnapshotQueryAdapter(
             LabVersionMapper versionMapper,
             LabStepMapper stepMapper,
             LabPreconditionMapper preconditionMapper,
+            LabDefinitionMapper labDefinitionMapper,
             LabConverter converter) {
         this.versionMapper = versionMapper;
         this.stepMapper = stepMapper;
         this.preconditionMapper = preconditionMapper;
+        this.labDefinitionMapper = labDefinitionMapper;
         this.converter = converter;
     }
 
@@ -57,6 +62,13 @@ public class LabSnapshotQueryAdapter implements LabSnapshotQueryPort {
         List<LabStep> steps = stepEntities.stream().map(converter::toDomain).toList();
         List<Precondition> preconditions =
                 preconditionEntities.stream().map(converter::toDomain).toList();
+
+        String labCode = null;
+        LabDefinitionEntity definition = labDefinitionMapper.selectById(labId);
+        if (definition != null) {
+            labCode = definition.getLabCode();
+        }
+
         return new LabSnapshot(
                 version.getLabId(),
                 version.getId(),
@@ -64,6 +76,8 @@ public class LabSnapshotQueryAdapter implements LabSnapshotQueryPort {
                 version.getObjective(),
                 steps,
                 preconditions,
-                steps.size());
+                steps.size(),
+                version.getName(),
+                labCode);
     }
 }

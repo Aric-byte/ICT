@@ -32,7 +32,8 @@ public class SafetyRejectionFactory {
                 "SAFETY_REJECTED:" + category,
                 techStack,
                 "COMPLETE",
-                category);
+                category,
+                null);
     }
 
     private String restate(String question) {

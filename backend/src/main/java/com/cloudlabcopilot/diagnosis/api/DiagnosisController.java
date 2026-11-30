@@ -25,6 +25,7 @@ import com.cloudlabcopilot.common.response.ApiResponse;
 import com.cloudlabcopilot.common.response.ErrorCode;
 import com.cloudlabcopilot.common.security.CurrentOperator;
 import com.cloudlabcopilot.common.security.OperatorPrincipal;
+import com.cloudlabcopilot.diagnosis.api.dto.CapabilitiesView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
 import com.cloudlabcopilot.diagnosis.application.DiagnosisRateLimitGuard;
@@ -185,23 +186,18 @@ public class DiagnosisController {
      * 查询当前智能体运行能力与 MaaS 配置状态
      */
     @GetMapping("/capabilities")
-    public ApiResponse<Map<String, Object>> capabilities() {
+    public ApiResponse<CapabilitiesView> capabilities() {
         String activeProvider = chatProvider.map(ChatProviderPort::providerType).orElse("NONE");
         boolean isConfigured = chatProvider.map(ChatProviderPort::isConfigured).orElse(false);
-
-        return ApiResponse.success(Map.of(
-                "provider",
+        String status = isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY";
+        String note = isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）";
+        return ApiResponse.success(new CapabilitiesView(
                 activeProvider,
-                "configured",
                 isConfigured,
-                "streamVersion",
+                status,
                 DiagnosisStreamContract.VERSION,
-                "events",
                 DiagnosisStreamContract.EVENTS,
-                "status",
-                isConfigured ? "HUAWEI_MAAS_ONLINE" : "LOCAL_FALLBACK_READY",
-                "note",
-                isConfigured ? "已连接华为云 MaaS 大模型服务" : "当前为 Java 专属本地感知与知识库高可用模式（未配置 API Key）"));
+                note));
     }
 
     private void send(SseEmitter emitter, AtomicInteger seq, String name, Object data) throws IOException {

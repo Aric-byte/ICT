@@ -79,6 +79,7 @@ class AnswerTextGuardTest {
                 null,
                 "JAVA",
                 "PARTIAL",
+                null,
                 null);
 
         AnswerTextGuard.TruncationOutcome outcome = guard.apply(answer);
@@ -102,6 +103,7 @@ class AnswerTextGuardTest {
                 safetyNotice,
                 "JAVA",
                 "PARTIAL",
+                null,
                 null);
     }
 }

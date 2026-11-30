@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { getCapabilities } from '../api/diagnosis'
+import { mapCapabilityStatus } from '../lib/contextPresentation'
 
 interface LayoutProps {
     children: React.ReactNode
@@ -6,6 +9,24 @@ interface LayoutProps {
 
 export default function Layout({ children }: LayoutProps) {
     const location = useLocation()
+    const [capabilityText, setCapabilityText] = useState('能力检测中')
+
+    useEffect(() => {
+        let active = true
+        setCapabilityText('能力检测中')
+        getCapabilities()
+            .then((caps) => {
+                if (!active) return
+                setCapabilityText(mapCapabilityStatus(caps?.status))
+            })
+            .catch(() => {
+                if (!active) return
+                setCapabilityText('能力状态未知')
+            })
+        return () => {
+            active = false
+        }
+    }, [location.pathname])
 
     return (
         <div>
@@ -35,7 +56,7 @@ export default function Layout({ children }: LayoutProps) {
 
                 <div className="status-badge">
                     <span className="status-dot"></span>
-                    <span>Java Agent 就绪 (Port 8080)</span>
+                    <span>{capabilityText}</span>
                 </div>
             </header>
 

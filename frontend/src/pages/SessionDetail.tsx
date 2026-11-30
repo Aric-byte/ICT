@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import {
     advanceSession,
     getSessionContext,
@@ -7,9 +7,11 @@ import {
     type ContextView,
     type TimelineItem,
 } from '../api/session'
+import { buildDiagnosisQuery } from '../lib/contextPresentation'
 
 function SessionDetail() {
     const { sessionId } = useParams<{ sessionId: string }>()
+    const navigate = useNavigate()
     const [ctx, setCtx] = useState<ContextView | null>(null)
     const [timeline, setTimeline] = useState<TimelineItem[]>([])
     const [error, setError] = useState('')
@@ -35,6 +37,11 @@ function SessionDetail() {
             .catch((err) => setError(err.message))
     }
 
+    const handleDiagnose = () => {
+        if (!ctx || !sessionId) return
+        navigate(buildDiagnosisQuery(sessionId, ctx.labCode))
+    }
+
     if (error) return <div style={{ padding: '2rem', color: 'red' }}>错误: {error}</div>
     if (!ctx) return <div style={{ padding: '2rem' }}>加载中...</div>
 
@@ -48,6 +55,9 @@ function SessionDetail() {
             <p>实验目标: {ctx.objective}</p>
             <button onClick={handleAdvance} disabled={ctx.stateLabel !== 'IN_PROGRESS'}>
                 完成当前步骤
+            </button>
+            <button onClick={handleDiagnose} style={{ marginLeft: '0.75rem' }}>
+                携带当前实验状态去诊断
             </button>
             <h3>时间线</h3>
             <ul>

@@ -2,6 +2,7 @@ package com.cloudlabcopilot.diagnosis.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,11 +13,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AnswerView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.AskRequest;
+import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.CitationView;
 import com.cloudlabcopilot.diagnosis.api.dto.DiagnosisDtos.NextStepView;
 import com.cloudlabcopilot.diagnosis.infrastructure.config.DiagnosisProperties;
 import com.cloudlabcopilot.diagnosis.infrastructure.entity.DiagnosisAnswerEntity;
@@ -30,6 +33,7 @@ class DiagnosisPersistenceServiceTest {
     private DiagnosisQuestionMapper questionMapper;
     private DiagnosisAnswerMapper answerMapper;
     private DiagnosisCitationMapper citationMapper;
+    private DiagnosisCitationWriter citationWriter;
     private DiagnosisPersistenceService service;
 
     @BeforeEach
@@ -37,8 +41,14 @@ class DiagnosisPersistenceServiceTest {
         questionMapper = mock(DiagnosisQuestionMapper.class);
         answerMapper = mock(DiagnosisAnswerMapper.class);
         citationMapper = mock(DiagnosisCitationMapper.class);
+        citationWriter = mock(DiagnosisCitationWriter.class);
         service = new DiagnosisPersistenceService(
-                questionMapper, answerMapper, citationMapper, new ObjectMapper(), new DiagnosisProperties());
+                questionMapper,
+                answerMapper,
+                citationMapper,
+                new ObjectMapper(),
+                new DiagnosisProperties(),
+                citationWriter);
     }
 
     @Test
@@ -90,6 +100,25 @@ class DiagnosisPersistenceServiceTest {
         assertThat(persisted).isTrue();
     }
 
+    @Test
+    @DisplayName("引用唯一冲突时丢弃冲突引用并保留回答")
+    void toleratesDuplicateCitation() {
+        when(questionMapper.selectById("q-dupci")).thenReturn(null);
+        doThrow(new DuplicateKeyException("uk_citation conflict"))
+                .when(citationWriter)
+                .write(any());
+
+        boolean persisted = service.persist(
+                "q-dupci",
+                new AskRequest("question", null, null, "JAVA", null),
+                "op-1",
+                answerWithCitation("q-dupci"),
+                "NOT_STREAMED");
+
+        assertThat(persisted).isTrue();
+        verify(answerMapper).insert(any());
+    }
+
     private static AnswerView answer(String questionId, String explanation) {
         return new AnswerView(
                 questionId,
@@ -105,6 +134,28 @@ class DiagnosisPersistenceServiceTest {
                 "notice",
                 "JAVA",
                 "PARTIAL",
+                null,
+                null);
+    }
+
+    private static AnswerView answerWithCitation(String questionId) {
+        List<CitationView> citations =
+                List.of(new CitationView("CONTEXT_FACT", "session:s1:step", "实验步骤进度", "当前步骤 1/3"));
+        return new AnswerView(
+                questionId,
+                "KNOWLEDGE_FALLBACK",
+                "restate",
+                "short",
+                List.of(),
+                new NextStepView("action", "observe", "LOW", citations),
+                citations,
+                "LOW",
+                "reason",
+                List.of("g1"),
+                "notice",
+                "JAVA",
+                "PARTIAL",
+                null,
                 null);
     }
 }
