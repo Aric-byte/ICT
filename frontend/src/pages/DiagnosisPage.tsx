@@ -135,7 +135,7 @@ export default function DiagnosisPage() {
                         <div className="panel-title">
                             <span>📝 提问与报错输入控制台</span>
                         </div>
-                        <span style={{ fontSize: '0.78rem', color: '#64748b' }}>支持日志/异常堆栈</span>
+                        <span className="panel-hint">支持日志/异常堆栈</span>
                     </div>
 
                     <div className="form-group">
@@ -186,13 +186,13 @@ export default function DiagnosisPage() {
                     </div>
 
                     {error && (
-                        <div className="section-box" style={{ background: '#fef2f2', borderColor: '#fca5a5', color: '#b91c1c' }}>
+                        <div className="section-box section-box--error">
                             <b>诊断异常:</b> {error}
                         </div>
                     )}
 
                     {degraded && (
-                        <div className="section-box" style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }}>
+                        <div className="section-box section-box--warning">
                             <b>运行模式:</b> {degraded}
                         </div>
                     )}
@@ -228,7 +228,7 @@ export default function DiagnosisPage() {
 
                     {!streaming && !answer && !explanation && (
                         <div className="result-empty">
-                            <span style={{ fontSize: '2.5rem' }}>🔍</span>
+                            <span className="state-icon">🔍</span>
                             <span>请在左侧输入或点击上方快捷预设，点击“开始智能感知与诊断”</span>
                         </div>
                     )}
@@ -246,7 +246,7 @@ export default function DiagnosisPage() {
                     {explanation && (
                         <div className="section-box">
                             <div className="section-box-title">📖 深度分析与定位结论</div>
-                            <div style={{ fontSize: '0.88rem', whiteSpace: 'pre-line', color: '#1e293b' }}>
+                            <div className="stream-text">
                                 {explanation}
                             </div>
                         </div>
@@ -266,18 +266,18 @@ export default function DiagnosisPage() {
                             </div>
 
                             {/* 最小安全修复建议 */}
-                            <div className="section-box" style={{ borderColor: '#bfdbfe', background: '#f0f9ff' }}>
-                                <div className="section-box-title" style={{ color: '#0369a1', justifyContent: 'space-between' }}>
+                            <div className="section-box section-box--info">
+                                <div className="section-box-title section-box-title--split">
                                     <span>💡 最小安全下一步 (Safe Next Step)</span>
                                     <button
+                                        className="btn btn-ghost btn-sm"
                                         onClick={() => handleCopy(answer.nextStep.action)}
-                                        style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '0.78rem' }}
                                     >
                                         {copied ? '✅ 已复制' : '📋 复制建议'}
                                     </button>
                                 </div>
                                 <div className="code-snippet">{answer.nextStep.action}</div>
-                                <div style={{ fontSize: '0.78rem', color: '#0284c7', marginTop: '0.4rem' }}>
+                                <div className="next-step-observation">
                                     预期验证观察: {answer.nextStep.expectedObservation}
                                 </div>
                             </div>

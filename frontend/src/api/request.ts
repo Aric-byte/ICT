@@ -7,7 +7,29 @@ const apiBase = viteEnv?.VITE_API_BASE_URL || ''
 const OPERATOR_ID_KEY = 'operatorId'
 const OPERATOR_ROLE_KEY = 'operatorRole'
 
-/** 操作者身份统一从本地存储读取，供 axios 与流式请求共用。 */
+export interface ApiErrorOptions {
+    code?: number
+    traceId?: string
+    retryAfterSeconds?: number
+    httpStatus?: number
+}
+
+export class ApiError extends Error {
+    code?: number
+    traceId?: string
+    retryAfterSeconds?: number
+    httpStatus?: number
+
+    constructor(message: string, opts?: ApiErrorOptions) {
+        super(message)
+        this.name = 'ApiError'
+        this.code = opts?.code
+        this.traceId = opts?.traceId
+        this.retryAfterSeconds = opts?.retryAfterSeconds
+        this.httpStatus = opts?.httpStatus
+    }
+}
+
 function operatorHeaders(): Record<string, string> {
     const storage = typeof localStorage === 'undefined' ? null : localStorage
     return {
@@ -33,13 +55,25 @@ request.interceptors.response.use(
     (response: AxiosResponse<ApiResponse>) => {
         const body = response.data
         if (body && typeof body.code === 'number' && body.code !== 200) {
-            return Promise.reject(new Error(body.message || '请求失败'))
+            throw new ApiError(body.message || '请求失败', {
+                code: body.code,
+                traceId: body.traceId,
+            })
         }
         return response
     },
     (error) => {
-        const msg = error.response?.data?.message || error.message || '网络错误'
-        return Promise.reject(new Error(msg))
+        const body = error.response?.data
+        const traceId = body?.traceId
+        const retryAfter = error.response?.headers?.['retry-after']
+        const retryAfterSeconds = retryAfter ? Number(retryAfter) : undefined
+        const msg = body?.message || error.message || '网络错误'
+        throw new ApiError(msg, {
+            code: body?.code,
+            traceId,
+            retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : undefined,
+            httpStatus: error.response?.status,
+        })
     },
 )
 
@@ -49,11 +83,6 @@ export interface StreamRequestInit {
     signal?: AbortSignal
 }
 
-/**
- * 流式（SSE）请求的统一出入口。
- *
- * <p>页面与业务 api 不得自行 fetch 后端地址，必须经此方法，以复用 baseURL、操作者身份头与统一错误语义。
- */
 export async function openStream(path: string, init: StreamRequestInit = {}): Promise<ReadableStream<Uint8Array>> {
     const response = await fetch(`${apiBase}${path}`, {
         method: init.method || 'POST',
@@ -68,13 +97,15 @@ export async function openStream(path: string, init: StreamRequestInit = {}): Pr
     const contentType = response.headers.get('content-type') || ''
     if (!response.ok) {
         let message = `请求失败（HTTP ${response.status}）`
+        let traceId: string | undefined
         try {
-            const body = (await response.json()) as { message?: string }
+            const body = (await response.json()) as { message?: string; traceId?: string }
             if (body?.message) message = body.message
+            traceId = body?.traceId
         } catch {
             // 非 JSON 错误响应，保留默认提示
         }
-        throw new Error(message)
+        throw new ApiError(message, { traceId, httpStatus: response.status })
     }
 
     if (!contentType.includes('text/event-stream')) {
@@ -86,14 +117,16 @@ export async function openStream(path: string, init: StreamRequestInit = {}): Pr
             body = null
         }
         if (body && typeof body.code === 'number' && body.code !== 200) {
-            const trace = body.traceId ? `（traceId: ${body.traceId}）` : ''
-            throw new Error(`${body.message || `请求失败（业务码 ${body.code}）`}${trace}`)
+            throw new ApiError(body.message || `请求失败（业务码 ${body.code}）`, {
+                code: body.code,
+                traceId: body.traceId,
+            })
         }
-        throw new Error('服务端未返回流式响应（Content-Type 不是 text/event-stream）')
+        throw new ApiError('服务端未返回流式响应（Content-Type 不是 text/event-stream）')
     }
 
     if (!response.body) {
-        throw new Error('流式响应为空')
+        throw new ApiError('流式响应为空')
     }
     return response.body
 }

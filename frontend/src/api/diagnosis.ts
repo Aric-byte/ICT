@@ -1,56 +1,8 @@
 import request, { openStream } from './request'
 import { createSseParser } from './sseParser'
-import type { ApiResponse } from '../types/api'
+import type { ApiResponse, AnswerView, NextStepView } from '../types/api'
 
-export interface CitationView {
-    sourceType: string
-    sourceRef: string
-    title: string
-    excerpt: string
-}
-
-export interface CauseView {
-    text: string
-    confidence: string
-    citations: CitationView[]
-}
-
-export interface NextStepView {
-    action: string
-    expectedObservation: string
-    riskLevel: string
-    citations: CitationView[]
-}
-
-export interface SessionContextSummaryView {
-    sessionId: string
-    experimentName: string | null
-    currentStepNo: number | null
-    totalSteps: number | null
-    completedSteps: number | null
-    stateLabel: string | null
-    envItemCount: number
-    recentRecordCount: number
-    contextCompleteness: string
-    unavailableReason: string | null
-}
-
-export interface AnswerView {
-    questionId: string
-    generationStatus: string
-    restate: string
-    explanation: string
-    causes: CauseView[]
-    nextStep: NextStepView
-    citations: CitationView[]
-    confidence: string
-    confidenceReason: string
-    evidenceGaps: string[]
-    safetyNotice: string
-    techStack: string
-    contextCompleteness: string
-    sessionContext?: SessionContextSummaryView | null
-}
+export type { AnswerView, CitationView, CauseView, NextStepView, SessionContextSummaryView } from '../types/api'
 
 export interface DiagnosisContext {
     sessionId?: string
@@ -100,6 +52,7 @@ export async function askStream(
     techStack: string | undefined,
     handlers: StreamHandlers,
     context?: DiagnosisContext,
+    signal?: AbortSignal,
 ) {
     try {
         const stream = await openStream('/api/v1/diagnosis/questions/stream', {
@@ -109,11 +62,12 @@ export async function askStream(
                 sessionId: context?.sessionId,
                 labCode: context?.labCode,
             },
+            signal,
         })
         const parser = createSseParser<AnswerView, NextStepView>(handlers)
         const reader = stream.getReader()
         const decoder = new TextDecoder()
-        for (; ;) {
+        for (;;) {
             const { done, value } = await reader.read()
             if (done) {
                 break
@@ -125,6 +79,9 @@ export async function askStream(
             handlers.onError?.(new Error('流式响应提前结束：未收到最终诊断结论，请重试'))
         }
     } catch (e) {
+        if (e instanceof Error && e.name === 'AbortError') {
+            return
+        }
         handlers.onError?.(e instanceof Error ? e : new Error(String(e)))
     }
 }

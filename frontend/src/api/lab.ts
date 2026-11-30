@@ -1,60 +1,14 @@
 import request from './request'
-import type { ApiResponse } from '../types/api'
+import type { ApiResponse, LabDetail, PagedLab, EligibilityView } from '../types/api'
 
-export interface LabSummary {
-    labCode: string
-    name: string
-    techStack: string
-    difficulty: string
-    objective: string
-    status: string
-    effectiveVersionNo: number | null
-    tags: string[]
-}
-
-export interface StepView {
-    stepNo: number
-    title: string
-    instruction: string
-    completionCriteria: string
-    hint: string
-}
-
-export interface PreconditionView {
-    sortNo: number
-    type: string
-    level: string
-    description: string
-}
-
-export interface LabDetail {
-    labId: number
-    labCode: string
-    name: string
-    techStack: string
-    difficulty: string
-    objective: string
-    estimatedMinutes: number | null
-    tags: string[]
-    versionNo: number
-    steps: StepView[]
-    preconditions: PreconditionView[]
-}
-
-export interface PagedLab {
-    items: LabSummary[]
-    total: number
-    page: number
-    size: number
-}
-
-export interface EligibilityView {
-    labCode: string
-    versionNo: number
-    canStart: boolean
-    blockReasons: string[]
-    preconditions: PreconditionView[]
-}
+export type {
+    LabSummary,
+    StepView,
+    PreconditionView,
+    LabDetail,
+    PagedLab,
+    EligibilityView,
+} from '../types/api'
 
 export function listLabs(params?: {
     techStack?: string

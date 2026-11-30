@@ -1,46 +1,7 @@
 import request from './request'
-import type { ApiResponse } from '../types/api'
+import type { ApiResponse, SessionView, TimelineItem, ContextView } from '../types/api'
 
-export interface SessionView {
-    sessionId: string
-    labId: number
-    versionNo: number
-    status: string
-    stateLabel: string
-    currentStepNo: number
-    totalSteps: number
-    blockedFlag: boolean
-    startedAt: string
-    lastActiveAt: string
-    overdueFlag: boolean
-    duplicated: boolean
-}
-
-export interface TimelineItem {
-    recordId: string
-    eventType: string
-    occurredAt: string
-    summary: string
-    stepNo: number | null
-    result: string
-}
-
-export interface ContextView {
-    sessionId: string
-    labId: number
-    versionNo: number
-    objective: string
-    currentStepNo: number
-    totalSteps: number
-    completedSteps: number[]
-    recentRecords: TimelineItem[]
-    stateLabel: string
-    blockedFlag: boolean
-    overdueFlag: boolean
-    readOnly: boolean
-    labCode?: string | null
-    experimentName?: string | null
-}
+export type { SessionView, TimelineItem, ContextView } from '../types/api'
 
 export function startSession(labId: number, versionNo: number) {
     return request
